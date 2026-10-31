@@ -67,6 +67,7 @@ export interface ChangedFile {
   fileExtension: string;
   symbols?: CodeSymbol[];
   diffPatch?: string;
+  changedLineNumbers?: number[];
   coverage?: FileCoverageReport;
 }
 
@@ -102,6 +103,7 @@ export interface DependencyEdge {
   confidence?: number;
   evidence?: SourceEvidence;
   description?: string;
+  isBranchChange?: boolean;
 }
 
 export interface ApiCallStep {

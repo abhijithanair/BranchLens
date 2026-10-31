@@ -229,6 +229,28 @@ public static class GitDiffParser
         return lineNumbers;
     }
 
+    public static Dictionary<string, (string Patch, List<int> ChangedLines)> ParseUnifiedDiffByFile(string output)
+    {
+        var result = new Dictionary<string, (string Patch, List<int> ChangedLines)>(StringComparer.OrdinalIgnoreCase);
+        if (string.IsNullOrWhiteSpace(output)) return result;
+
+        var fileChunks = Regex.Split(output, @"(?=^diff --git )", RegexOptions.Multiline);
+        foreach (var chunk in fileChunks)
+        {
+            if (string.IsNullOrWhiteSpace(chunk)) continue;
+
+            // Extract target file path after b/
+            var match = Regex.Match(chunk, @"^\s*diff --git\s+a/.+?\s+b/(.+?)$", RegexOptions.Multiline);
+            if (!match.Success) continue;
+
+            var rawPath = match.Groups[1].Value.Trim().Trim('"').Replace('\\', '/');
+            var changedLines = ExtractChangedLineNumbersFromPatch(chunk);
+            result[rawPath] = (chunk, changedLines);
+        }
+
+        return result;
+    }
+
     private static string NormalizeGitRenamePath(string path)
     {
         if (!path.Contains(" => ")) return path;

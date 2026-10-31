@@ -289,6 +289,51 @@ public class RepositoryService : IRepositoryService
             }
         }
 
+        // Evaluate IsBranchChange for all edges
+        var changedFilesMap = changedFiles.ToDictionary(f => f.Path, StringComparer.OrdinalIgnoreCase);
+
+        foreach (var edge in edges)
+        {
+            changedFilesMap.TryGetValue(edge.SourceId, out var sourceFile);
+            changedFilesMap.TryGetValue(edge.TargetId, out var targetFile);
+
+            if (edge.RelationshipType == RelationshipType.TESTS)
+            {
+                // Test edge is a branch change if test file or target was added, or test file added lines
+                edge.IsBranchChange = sourceFile?.Status == FileChangeType.Added || 
+                                     targetFile?.Status == FileChangeType.Added || 
+                                     (sourceFile != null && sourceFile.LinesAdded > 0);
+                continue;
+            }
+
+            // 1. If Source or Target is an Added file, this connection was definitely introduced in this branch!
+            if (sourceFile?.Status == FileChangeType.Added || targetFile?.Status == FileChangeType.Added)
+            {
+                edge.IsBranchChange = true;
+                continue;
+            }
+
+            // 2. If Source file is Modified:
+            if (sourceFile != null && sourceFile.Status == FileChangeType.Modified)
+            {
+                var lineNum = edge.Evidence?.LineNumber ?? 0;
+                if (lineNum > 0 && sourceFile.ChangedLineNumbers != null && sourceFile.ChangedLineNumbers.Count > 0)
+                {
+                    // The relationship statement was touched in this branch:
+                    edge.IsBranchChange = sourceFile.ChangedLineNumbers.Any(l => Math.Abs(l - lineNum) <= 2);
+                }
+                else
+                {
+                    // Connection was not on modified lines: it is a pre-existing connection!
+                    edge.IsBranchChange = false;
+                }
+            }
+            else
+            {
+                edge.IsBranchChange = false;
+            }
+        }
+
         // Calculate node in/out degree
         foreach (var node in nodes)
         {

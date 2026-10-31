@@ -20,5 +20,6 @@ public class ChangedFile
     public string FileExtension { get; set; } = string.Empty;
     public List<CodeSymbol> Symbols { get; set; } = new();
     public string? DiffPatch { get; set; }
+    public List<int> ChangedLineNumbers { get; set; } = new();
     public FileCoverageReport? Coverage { get; set; }
 }

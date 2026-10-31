@@ -1834,6 +1834,26 @@ export class GraphComponent implements OnInit, OnDestroy {
     // Add edges where both source and target are in the active graph
     for (const edge of comp.graphEdges) {
       if (includedFileIds.has(edge.sourceId) && includedFileIds.has(edge.targetId)) {
+        // In Branch Changes mode, do NOT show pre-existing connections between modified files
+        // that were not introduced or modified in this branch!
+        if (isBranchOnly) {
+          if (edge.isBranchChange === false) {
+            continue;
+          }
+          // Fallback if isBranchChange not explicitly set:
+          const sourceFile = comp.changedFiles.find(f => f.path === edge.sourceId);
+          const targetFile = comp.changedFiles.find(f => f.path === edge.targetId);
+          if (sourceFile?.status === 'Modified' && targetFile?.status === 'Modified') {
+            if (sourceFile.changedLineNumbers && sourceFile.changedLineNumbers.length > 0) {
+              const lineNum = edge.evidence?.lineNumber || 0;
+              const isModifiedInBranch = lineNum > 0 && sourceFile.changedLineNumbers.some(l => Math.abs(l - lineNum) <= 2);
+              if (!isModifiedInBranch) {
+                continue;
+              }
+            }
+          }
+        }
+
         elements.push({
           group: 'edges',
           data: {

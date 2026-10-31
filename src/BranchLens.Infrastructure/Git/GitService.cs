@@ -166,6 +166,9 @@ public class GitService : IGitService
             var numStatResult = await _gitRunner.RunAsync(repoPath, "diff --numstat HEAD", ct);
             var numStats = GitDiffParser.ParseNumStat(numStatResult.StandardOutput);
 
+            var diffUnifiedResult = await _gitRunner.RunAsync(repoPath, "diff -U0 HEAD", ct);
+            var wtDiffsByFile = GitDiffParser.ParseUnifiedDiffByFile(diffUnifiedResult.StandardOutput);
+
             var statusResult = await _gitRunner.RunAsync(repoPath, "status --porcelain=v1", ct);
             var porcelainFiles = GitDiffParser.ParsePorcelainStatus(statusResult.StandardOutput);
 
@@ -189,6 +192,17 @@ public class GitService : IGitService
                         catch { }
                     }
                 }
+
+                if (wtDiffsByFile.TryGetValue(file.Path, out var diffInfo))
+                {
+                    file.DiffPatch = diffInfo.Patch;
+                    file.ChangedLineNumbers = diffInfo.ChangedLines;
+                }
+                else if (file.Status == FileChangeType.Added && file.LinesAdded > 0)
+                {
+                    file.ChangedLineNumbers = Enumerable.Range(1, file.LinesAdded).ToList();
+                }
+
                 changedFiles.Add(file);
             }
 
@@ -209,9 +223,24 @@ public class GitService : IGitService
 
         var numStat = await _gitRunner.RunAsync(repoPath, $"diff --numstat {diffSpec}", ct);
         var nameStatus = await _gitRunner.RunAsync(repoPath, $"diff --name-status {diffSpec}", ct);
+        var diffUnified = await _gitRunner.RunAsync(repoPath, $"diff -U0 {diffSpec}", ct);
 
         var statsMap = GitDiffParser.ParseNumStat(numStat.StandardOutput);
         var parsedFiles = GitDiffParser.ParseNameStatus(nameStatus.StandardOutput, statsMap);
+        var diffsByFile = GitDiffParser.ParseUnifiedDiffByFile(diffUnified.StandardOutput);
+
+        foreach (var file in parsedFiles)
+        {
+            if (diffsByFile.TryGetValue(file.Path, out var diffInfo))
+            {
+                file.DiffPatch = diffInfo.Patch;
+                file.ChangedLineNumbers = diffInfo.ChangedLines;
+            }
+            else if (file.Status == FileChangeType.Added && file.LinesAdded > 0)
+            {
+                file.ChangedLineNumbers = Enumerable.Range(1, file.LinesAdded).ToList();
+            }
+        }
 
         // Check if uncommitted changes exist and targetRef is current branch
         var currentBranch = await GetCurrentBranchAsync(repoPath, ct);
@@ -219,8 +248,10 @@ public class GitService : IGitService
         {
             var uncommittedStatus = await _gitRunner.RunAsync(repoPath, "status --porcelain=v1", ct);
             var uncommittedNumStat = await _gitRunner.RunAsync(repoPath, "diff --numstat", ct);
+            var uncommittedDiff = await _gitRunner.RunAsync(repoPath, "diff -U0", ct);
             var uncommittedMap = GitDiffParser.ParseNumStat(uncommittedNumStat.StandardOutput);
             var uncommittedFiles = GitDiffParser.ParsePorcelainStatus(uncommittedStatus.StandardOutput);
+            var uncommittedDiffs = GitDiffParser.ParseUnifiedDiffByFile(uncommittedDiff.StandardOutput);
 
             foreach (var uncommitted in uncommittedFiles)
             {
@@ -243,6 +274,16 @@ public class GitService : IGitService
                     }
                 }
 
+                if (uncommittedDiffs.TryGetValue(uncommitted.Path, out var diffInfo))
+                {
+                    uncommitted.DiffPatch = diffInfo.Patch;
+                    uncommitted.ChangedLineNumbers = diffInfo.ChangedLines;
+                }
+                else if (uncommitted.Status == FileChangeType.Added && uncommitted.LinesAdded > 0)
+                {
+                    uncommitted.ChangedLineNumbers = Enumerable.Range(1, uncommitted.LinesAdded).ToList();
+                }
+
                 // If already in list as committed, update or merge
                 var existing = parsedFiles.FirstOrDefault(f => f.Path.Equals(uncommitted.Path, StringComparison.OrdinalIgnoreCase));
                 if (existing != null)
@@ -250,6 +291,10 @@ public class GitService : IGitService
                     existing.IsUncommitted = true;
                     existing.LinesAdded += uncommitted.LinesAdded;
                     existing.LinesDeleted += uncommitted.LinesDeleted;
+                    if (uncommitted.ChangedLineNumbers.Count > 0)
+                    {
+                        existing.ChangedLineNumbers = existing.ChangedLineNumbers.Union(uncommitted.ChangedLineNumbers).Distinct().ToList();
+                    }
                 }
                 else
                 {

@@ -102,4 +102,34 @@ public class GitDiffParserTests
         files.First(f => f.Path.Contains("auth.spec.ts")).IsTestFile.Should().BeTrue();
         files.First(f => f.Path.Contains("NormalFile")).IsTestFile.Should().BeFalse();
     }
+
+    [Fact]
+    public void ParseUnifiedDiffByFile_ShouldExtractChangedLinesPerFile()
+    {
+        // Arrange
+        var diff = "diff --git a/src/OrderService.cs b/src/OrderService.cs\n" +
+                   "index 111..222 100644\n" +
+                   "--- a/src/OrderService.cs\n" +
+                   "+++ b/src/OrderService.cs\n" +
+                   "@@ -10,0 +15,2 @@\n" +
+                   "+var x = 1;\n" +
+                   "+var y = 2;\n" +
+                   "diff --git a/src/PaymentService.cs b/src/PaymentService.cs\n" +
+                   "index 333..444 100644\n" +
+                   "--- a/src/PaymentService.cs\n" +
+                   "+++ b/src/PaymentService.cs\n" +
+                   "@@ -40,0 +45,1 @@\n" +
+                   "+var z = 3;\n";
+
+        // Act
+        var result = GitDiffParser.ParseUnifiedDiffByFile(diff);
+
+        // Assert
+        result.Should().HaveCount(2);
+        result.Should().ContainKey("src/OrderService.cs");
+        result["src/OrderService.cs"].ChangedLines.Should().BeEquivalentTo(new[] { 15, 16 });
+
+        result.Should().ContainKey("src/PaymentService.cs");
+        result["src/PaymentService.cs"].ChangedLines.Should().BeEquivalentTo(new[] { 45 });
+    }
 }

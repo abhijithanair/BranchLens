@@ -30,4 +30,5 @@ public class DependencyEdge
     public double? Confidence { get; set; }
     public SourceEvidence? Evidence { get; set; }
     public string? Description { get; set; }
+    public bool IsBranchChange { get; set; } = true;
 }
