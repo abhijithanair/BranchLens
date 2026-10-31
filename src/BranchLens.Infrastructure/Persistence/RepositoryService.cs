@@ -197,12 +197,27 @@ public class RepositoryService : IRepositoryService
 
         foreach (var test in testFiles)
         {
-            var testFileName = Path.GetFileNameWithoutExtension(test.Path);
-            var normalizedTest = System.Text.RegularExpressions.Regex.Replace(
-                testFileName,
-                @"(Tests|Test|Specs|Spec)$",
-                "",
-                System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            string normalizedTest;
+            var fullFileName = Path.GetFileName(test.Path);
+            if (fullFileName.EndsWith(".spec.ts", StringComparison.OrdinalIgnoreCase) ||
+                fullFileName.EndsWith(".spec.js", StringComparison.OrdinalIgnoreCase))
+            {
+                normalizedTest = fullFileName.Substring(0, fullFileName.Length - 8);
+            }
+            else if (fullFileName.EndsWith(".test.ts", StringComparison.OrdinalIgnoreCase) ||
+                     fullFileName.EndsWith(".test.js", StringComparison.OrdinalIgnoreCase))
+            {
+                normalizedTest = fullFileName.Substring(0, fullFileName.Length - 8);
+            }
+            else
+            {
+                var testFileName = Path.GetFileNameWithoutExtension(test.Path);
+                normalizedTest = System.Text.RegularExpressions.Regex.Replace(
+                    testFileName,
+                    @"[\._]?(Tests|Test|Specs|Spec)$",
+                    "",
+                    System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            }
 
             var target = nonTestFiles.FirstOrDefault(f =>
             {

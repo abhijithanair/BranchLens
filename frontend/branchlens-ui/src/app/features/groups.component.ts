@@ -152,6 +152,9 @@ export class GroupsComponent {
         filename.startsWith('.env') ||
         filename === 'dockerfile' ||
         filename === 'package.json' ||
+        filename === 'angular.json' ||
+        filename.startsWith('tsconfig') ||
+        filename === 'nx.json' ||
         ext === 'yaml' ||
         ext === 'yml' ||
         ext === 'csproj' ||
@@ -167,90 +170,59 @@ export class GroupsComponent {
         continue;
       }
 
-      // 4. UI & Frontend
-      if (
-        ext === 'razor' ||
-        ext === 'cshtml' ||
-        ext === 'vue' ||
-        ext === 'jsx' ||
-        ext === 'tsx' ||
-        ext === 'html' ||
-        ext === 'css' ||
-        ext === 'scss' ||
-        ext === 'sass' ||
-        ext === 'less' ||
-        p.includes('/components/') ||
-        p.includes('/pages/') ||
-        p.includes('/views/') ||
-        p.includes('/frontend/') ||
-        p.includes('/ui/') ||
-        (ext === 'ts' && !p.includes('/api/'))
-      ) {
-        frontendFiles.push(f);
-        continue;
-      }
-
-      // 5. API & Endpoints
+      // 4. API, Routes & Endpoints
       if (
         filename.endsWith('controller.cs') ||
         filename.endsWith('endpoint.cs') ||
         filename.endsWith('hub.cs') ||
         filename.endsWith('middleware.cs') ||
+        filename.endsWith('.routes.ts') ||
+        filename.includes('-routing.module.ts') ||
+        filename.endsWith('.guard.ts') ||
         p.includes('/controllers/') ||
         p.includes('/endpoints/') ||
         p.includes('/api/') ||
         p.includes('.api/') ||
         p.includes('/routes/') ||
+        p.includes('/routing/') ||
+        p.includes('/guards/') ||
         p.includes('/hubs/')
       ) {
         apiFiles.push(f);
         continue;
       }
 
-      // 6. Contracts & DTOs
+      // 5. Contracts, Models & DTOs
       if (
         filename.endsWith('dto.cs') ||
         filename.endsWith('contract.cs') ||
         filename.endsWith('request.cs') ||
         filename.endsWith('response.cs') ||
         filename.endsWith('viewmodel.cs') ||
+        filename.endsWith('.dto.ts') ||
+        filename.endsWith('.model.ts') ||
+        filename.endsWith('.interface.ts') ||
         p.includes('/dtos/') ||
         p.includes('/contracts/') ||
         p.includes('/interfaces/') ||
+        p.includes('/models/') ||
         (filename.startsWith('i') && filename.length > 2 && filename[1] === filename[1].toUpperCase() && filename.endsWith('.cs'))
       ) {
         contractsFiles.push(f);
         continue;
       }
 
-      // 7. Data Access & Persistence
-      if (
-        filename.endsWith('dbcontext.cs') ||
-        filename.endsWith('repository.cs') ||
-        filename.endsWith('configuration.cs') ||
-        filename.endsWith('dao.cs') ||
-        filename.endsWith('migrations.cs') ||
-        p.includes('/dbcontext/') ||
-        p.includes('/repositories/') ||
-        p.includes('/persistence/') ||
-        p.includes('.persistence/') ||
-        p.includes('/migrations/') ||
-        p.includes('/data/') ||
-        p.includes('.data/')
-      ) {
-        dataFiles.push(f);
-        continue;
-      }
-
-      // 8. External Integrations & Clients
+      // 6. External Integrations, Interceptors & Clients
       if (
         filename.endsWith('client.cs') ||
         filename.endsWith('consumer.cs') ||
         filename.endsWith('worker.cs') ||
         filename.endsWith('job.cs') ||
+        filename.endsWith('.interceptor.ts') ||
         p.includes('refit') ||
         p.includes('/clients/') ||
         p.includes('/integrations/') ||
+        p.includes('/interceptors/') ||
         p.includes('/infrastructure/') ||
         p.includes('.infrastructure/') ||
         p.includes('/messaging/') ||
@@ -260,7 +232,33 @@ export class GroupsComponent {
         continue;
       }
 
-      // 9. Domain Core & Entities
+      // 7. Business Logic, Services & Stores
+      if (
+        filename.endsWith('service.cs') ||
+        filename.endsWith('handler.cs') ||
+        filename.endsWith('command.cs') ||
+        filename.endsWith('query.cs') ||
+        filename.endsWith('usecase.cs') ||
+        filename.endsWith('manager.cs') ||
+        filename.endsWith('.service.ts') ||
+        filename.endsWith('.store.ts') ||
+        filename.endsWith('.state.ts') ||
+        p.includes('/services/') ||
+        p.includes('/application/') ||
+        p.includes('.application/') ||
+        p.includes('/usecases/') ||
+        p.includes('/handlers/') ||
+        p.includes('/commands/') ||
+        p.includes('/queries/') ||
+        p.includes('/logic/') ||
+        p.includes('/store/') ||
+        p.includes('/state/')
+      ) {
+        businessFiles.push(f);
+        continue;
+      }
+
+      // 8. Domain Core & Entities
       if (
         filename.endsWith('entity.cs') ||
         filename.endsWith('event.cs') ||
@@ -279,24 +277,48 @@ export class GroupsComponent {
         continue;
       }
 
-      // 10. Business Logic & Services
+      // 9. Data Access & Persistence
       if (
-        filename.endsWith('service.cs') ||
-        filename.endsWith('handler.cs') ||
-        filename.endsWith('command.cs') ||
-        filename.endsWith('query.cs') ||
-        filename.endsWith('usecase.cs') ||
-        filename.endsWith('manager.cs') ||
-        p.includes('/services/') ||
-        p.includes('/application/') ||
-        p.includes('.application/') ||
-        p.includes('/usecases/') ||
-        p.includes('/handlers/') ||
-        p.includes('/commands/') ||
-        p.includes('/queries/') ||
-        p.includes('/logic/')
+        filename.endsWith('dbcontext.cs') ||
+        filename.endsWith('repository.cs') ||
+        filename.endsWith('configuration.cs') ||
+        filename.endsWith('dao.cs') ||
+        filename.endsWith('migrations.cs') ||
+        p.includes('/dbcontext/') ||
+        p.includes('/repositories/') ||
+        p.includes('/persistence/') ||
+        p.includes('.persistence/') ||
+        p.includes('/migrations/') ||
+        p.includes('/data/') ||
+        p.includes('.data/')
       ) {
-        businessFiles.push(f);
+        dataFiles.push(f);
+        continue;
+      }
+
+      // 10. UI & Frontend Components
+      if (
+        ext === 'razor' ||
+        ext === 'cshtml' ||
+        ext === 'vue' ||
+        ext === 'jsx' ||
+        ext === 'tsx' ||
+        ext === 'html' ||
+        ext === 'css' ||
+        ext === 'scss' ||
+        ext === 'sass' ||
+        ext === 'less' ||
+        filename.endsWith('.component.ts') ||
+        filename.endsWith('.directive.ts') ||
+        filename.endsWith('.pipe.ts') ||
+        p.includes('/components/') ||
+        p.includes('/pages/') ||
+        p.includes('/views/') ||
+        p.includes('/frontend/') ||
+        p.includes('/ui/') ||
+        ext === 'ts'
+      ) {
+        frontendFiles.push(f);
         continue;
       }
 
@@ -307,18 +329,18 @@ export class GroupsComponent {
     return [
       {
         id: 'api',
-        name: 'API & Endpoints',
+        name: 'API, Routes & Endpoints',
         badgeColor: '#38bdf8',
         icon: 'api',
-        description: 'HTTP controllers, REST endpoints, route handlers, and WebSockets.',
+        description: 'HTTP controllers, REST endpoints, Angular route declarations, navigation guards, and WebSockets.',
         files: apiFiles
       },
       {
         id: 'business',
-        name: 'Business Logic & Services',
+        name: 'Business Logic, Services & Stores',
         badgeColor: '#818cf8',
         icon: 'service',
-        description: 'Domain services, MediatR command/query handlers, and business logic.',
+        description: 'Domain services, MediatR handlers, Angular @Injectables, Signals/RxJS stores, and business logic.',
         files: businessFiles
       },
       {
@@ -339,18 +361,18 @@ export class GroupsComponent {
       },
       {
         id: 'integrations',
-        name: 'External Integrations & Clients',
+        name: 'External Integrations, Interceptors & Clients',
         badgeColor: '#06b6d4',
         icon: 'integration',
-        description: 'Refit API clients, external HTTP consumers, message queues, and jobs.',
+        description: 'HTTP interceptors, Refit API clients, external HTTP consumers, message queues, and jobs.',
         files: integrationFiles
       },
       {
         id: 'contracts',
-        name: 'Contracts, DTOs & Interfaces',
+        name: 'Contracts, Models & DTOs',
         badgeColor: '#a855f7',
         icon: 'contract',
-        description: 'Public API DTOs, request/response models, and interface contracts.',
+        description: 'Public API DTOs, TypeScript interfaces, view models, and request/response contracts.',
         files: contractsFiles
       },
       {
@@ -358,7 +380,7 @@ export class GroupsComponent {
         name: 'UI & Frontend Components',
         badgeColor: '#ec4899',
         icon: 'frontend',
-        description: 'Web client components, Razor views, templates, stylesheets, and scripts.',
+        description: 'Angular components, HTML templates, SCSS styles, directives, pipes, and Razor views.',
         files: frontendFiles
       },
       {

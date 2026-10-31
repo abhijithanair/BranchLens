@@ -80,6 +80,26 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
                     tsParsed[file.Path] = parsed;
                     fileSymbols[file.Path] = parsed.Symbols;
                     file.Symbols = parsed.Symbols;
+
+                    foreach (var aClass in parsed.AngularClasses)
+                    {
+                        symbolNodes.Add(new DependencyNode
+                        {
+                            Id = $"symbol:{file.Path}#{aClass.Name}",
+                            Label = aClass.Name,
+                            NodeType = GraphNodeType.TypeDefinition,
+                            FilePath = file.Path,
+                            ParentId = file.Path,
+                            ChangeStatus = file.Status,
+                            Metadata = new Dictionary<string, string>
+                            {
+                                ["Kind"] = aClass.Role.ToString(),
+                                ["Role"] = aClass.Role.ToString(),
+                                ["Extends"] = aClass.ExtendsClass ?? "",
+                                ["Implements"] = string.Join(", ", aClass.ImplementsInterfaces)
+                            }
+                        });
+                    }
                 }
             }
             catch (Exception ex)
@@ -164,32 +184,139 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
             }
         }
 
-        // 3. Resolve TypeScript Relative Imports & Module Specifiers
+        // 3. Resolve TypeScript & Angular Cross-File Relationships
         foreach (var (filePath, parsed) in tsParsed)
         {
             var currentDir = Path.GetDirectoryName(filePath)?.Replace('\\', '/') ?? "";
 
+            // A) ES Module Imports (with relative and path alias support)
             foreach (var imp in parsed.Imports)
             {
-                if (imp.RawModuleSpecifier.StartsWith('.'))
+                var targetPath = ResolveTargetTsOrCompanionFile(currentDir, imp.RawModuleSpecifier, repoPath, changedFiles);
+                if (!string.IsNullOrEmpty(targetPath) && !string.Equals(targetPath, filePath, StringComparison.OrdinalIgnoreCase))
                 {
-                    // Relative path resolution
-                    var resolved = NormalizeRelativePath(currentDir, imp.RawModuleSpecifier);
-                    var matchedTarget = changedFiles.FirstOrDefault(f =>
-                        f.Path.Replace('\\', '/').StartsWith(resolved, StringComparison.OrdinalIgnoreCase));
+                    AddEdge(edges, new DependencyEdge
+                    {
+                        Id = $"edge:ts:{filePath}->{targetPath}:IMPORTS",
+                        SourceId = filePath,
+                        TargetId = targetPath,
+                        RelationshipType = RelationshipType.IMPORTS,
+                        IsDeterministic = true,
+                        Confidence = 1.0,
+                        Description = $"{filePath} imports {string.Join(", ", imp.ImportedNames)} from {imp.RawModuleSpecifier}",
+                        Evidence = new SourceEvidence(filePath, imp.LineNumber, imp.CodeSnippet, "TypeScript ES module import statement")
+                    });
+                }
+            }
 
-                    if (matchedTarget != null && !string.Equals(matchedTarget.Path, filePath, StringComparison.OrdinalIgnoreCase))
+            // B) Angular Component Companion Files (templateUrl, styleUrl, styleUrls)
+            foreach (var aClass in parsed.AngularClasses)
+            {
+                if (aClass.ComponentMetadata != null)
+                {
+                    // Template companion
+                    if (!string.IsNullOrEmpty(aClass.ComponentMetadata.TemplateUrl))
+                    {
+                        var tPath = ResolveTargetTsOrCompanionFile(currentDir, aClass.ComponentMetadata.TemplateUrl, repoPath, changedFiles);
+                        if (!string.IsNullOrEmpty(tPath) && !string.Equals(tPath, filePath, StringComparison.OrdinalIgnoreCase))
+                        {
+                            AddEdge(edges, new DependencyEdge
+                            {
+                                Id = $"edge:ng:{filePath}->{tPath}:TEMPLATE",
+                                SourceId = filePath,
+                                TargetId = tPath,
+                                RelationshipType = RelationshipType.DEPENDS_ON,
+                                IsDeterministic = true,
+                                Confidence = 1.0,
+                                Description = $"{aClass.Name} uses template {aClass.ComponentMetadata.TemplateUrl}",
+                                Evidence = new SourceEvidence(filePath, aClass.LineNumber, $"templateUrl: '{aClass.ComponentMetadata.TemplateUrl}'", $"Angular Component '{aClass.Name}' template companion")
+                            });
+                        }
+                    }
+
+                    // Stylesheet companion
+                    var allStyles = new List<string>(aClass.ComponentMetadata.StyleUrls);
+                    if (!string.IsNullOrEmpty(aClass.ComponentMetadata.StyleUrl)) allStyles.Add(aClass.ComponentMetadata.StyleUrl);
+
+                    foreach (var sUrl in allStyles)
+                    {
+                        var sPath = ResolveTargetTsOrCompanionFile(currentDir, sUrl, repoPath, changedFiles);
+                        if (!string.IsNullOrEmpty(sPath) && !string.Equals(sPath, filePath, StringComparison.OrdinalIgnoreCase))
+                        {
+                            AddEdge(edges, new DependencyEdge
+                            {
+                                Id = $"edge:ng:{filePath}->{sPath}:STYLE",
+                                SourceId = filePath,
+                                TargetId = sPath,
+                                RelationshipType = RelationshipType.DEPENDS_ON,
+                                IsDeterministic = true,
+                                Confidence = 1.0,
+                                Description = $"{aClass.Name} uses stylesheet {sUrl}",
+                                Evidence = new SourceEvidence(filePath, aClass.LineNumber, $"styleUrl: '{sUrl}'", $"Angular Component '{aClass.Name}' stylesheet companion")
+                            });
+                        }
+                    }
+
+                    // Standalone child component imports
+                    foreach (var childComp in aClass.ComponentMetadata.ImportedComponentNames)
+                    {
+                        var childPath = ResolveAngularClassFile(childComp, tsParsed, repoPath, changedFiles);
+                        if (!string.IsNullOrEmpty(childPath) && !string.Equals(childPath, filePath, StringComparison.OrdinalIgnoreCase))
+                        {
+                            AddEdge(edges, new DependencyEdge
+                            {
+                                Id = $"edge:ng:{filePath}->{childPath}:COMPONENT",
+                                SourceId = filePath,
+                                TargetId = childPath,
+                                RelationshipType = RelationshipType.CALLS,
+                                IsDeterministic = true,
+                                Confidence = 1.0,
+                                Description = $"{aClass.Name} imports child component {childComp}",
+                                Evidence = new SourceEvidence(filePath, aClass.LineNumber, $"imports: [{childComp}]", $"Component imports child component '{childComp}' in standalone imports")
+                            });
+                        }
+                    }
+                }
+
+                // C) Angular Injected Services (inject(...) and constructor DI)
+                foreach (var serviceName in aClass.InjectedServiceNames)
+                {
+                    var servicePath = ResolveAngularClassFile(serviceName, tsParsed, repoPath, changedFiles);
+                    if (!string.IsNullOrEmpty(servicePath) && !string.Equals(servicePath, filePath, StringComparison.OrdinalIgnoreCase))
                     {
                         AddEdge(edges, new DependencyEdge
                         {
-                            Id = $"edge:ts:{filePath}->{matchedTarget.Path}:IMPORTS",
+                            Id = $"edge:ng:{filePath}->{servicePath}:DI",
                             SourceId = filePath,
-                            TargetId = matchedTarget.Path,
-                            RelationshipType = RelationshipType.IMPORTS,
+                            TargetId = servicePath,
+                            RelationshipType = RelationshipType.DEPENDS_ON,
                             IsDeterministic = true,
                             Confidence = 1.0,
-                            Description = $"{filePath} imports {string.Join(", ", imp.ImportedNames)} from {imp.RawModuleSpecifier}",
-                            Evidence = new SourceEvidence(filePath, imp.LineNumber, imp.CodeSnippet, "TypeScript ES module import statement")
+                            Description = $"{aClass.Name} injects service {serviceName}",
+                            Evidence = new SourceEvidence(filePath, aClass.LineNumber, $"inject({serviceName})", $"Angular DI: Injected service '{serviceName}'")
+                        });
+                    }
+                }
+            }
+
+            // D) Angular Routes (path -> component)
+            foreach (var route in parsed.AngularRoutes)
+            {
+                if (!string.IsNullOrEmpty(route.ComponentName))
+                {
+                    var compPath = ResolveAngularClassFile(route.ComponentName, tsParsed, repoPath, changedFiles);
+                    if (!string.IsNullOrEmpty(compPath) && !string.Equals(compPath, filePath, StringComparison.OrdinalIgnoreCase))
+                    {
+                        AddEdge(edges, new DependencyEdge
+                        {
+                            Id = $"edge:ng:{filePath}->{compPath}:ROUTE",
+                            SourceId = filePath,
+                            TargetId = compPath,
+                            RelationshipType = RelationshipType.CALLS,
+                            IsDeterministic = true,
+                            Confidence = 1.0,
+                            Description = $"Route '/{route.Path}' loads component {route.ComponentName}",
+                            Evidence = new SourceEvidence(filePath, route.LineNumber, route.CodeSnippet, $"Angular route definition loads '{route.ComponentName}'")
                         });
                     }
                 }
@@ -198,6 +325,8 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
 
         // 4. Resolve API Endpoints and multi-tier downstream route call graph
         var endpoints = new List<ApiEndpointInfo>();
+
+        // 4A. C# API Endpoints
         foreach (var (filePath, parsed) in csharpParsed)
         {
             foreach (var ep in parsed.Endpoints)
@@ -258,6 +387,86 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
                 foreach (var s in tier2Steps)
                 {
                     if (seenT2.Add(s.TargetTypeName) && ep.DownstreamCalls.All(d => !string.Equals(d.TargetTypeName, s.TargetTypeName, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        ep.DownstreamCalls.Add(s);
+                    }
+                }
+
+                endpoints.Add(ep);
+            }
+        }
+
+        // 4B. Angular Component Actions, Services & Routes Endpoints
+        foreach (var (filePath, parsed) in tsParsed)
+        {
+            foreach (var ep in parsed.Endpoints)
+            {
+                // Resolve direct step file paths
+                foreach (var step in ep.DownstreamCalls)
+                {
+                    var targetPath = ResolveAngularClassFile(step.TargetTypeName, tsParsed, repoPath, changedFiles);
+                    if (!string.IsNullOrEmpty(targetPath))
+                    {
+                        step.TargetFilePath = targetPath;
+                    }
+                }
+
+                // Expand Tier 2 downstream dependencies in Angular
+                var directTargetTypes = ep.DownstreamCalls.Select(s => s.TargetTypeName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var tier2Steps = new List<ApiCallStep>();
+
+                foreach (var directType in directTargetTypes)
+                {
+                    var targetClass = tsParsed.Values
+                        .SelectMany(p => p.AngularClasses)
+                        .FirstOrDefault(c => string.Equals(c.Name, directType, StringComparison.OrdinalIgnoreCase));
+
+                    if (targetClass != null)
+                    {
+                        // Check if this service/component injects other services
+                        foreach (var sName in targetClass.InjectedServiceNames)
+                        {
+                            if (!directTargetTypes.Contains(sName) && !string.Equals(sName, ep.ControllerName, StringComparison.OrdinalIgnoreCase))
+                            {
+                                var sPath = ResolveAngularClassFile(sName, tsParsed, repoPath, changedFiles);
+                                tier2Steps.Add(new ApiCallStep
+                                {
+                                    TargetTypeName = sName,
+                                    TargetFilePath = sPath,
+                                    MemberName = "inject",
+                                    LineNumber = targetClass.LineNumber,
+                                    CodeSnippet = $"inject({sName})",
+                                    Reason = $"{targetClass.Name} injects downstream service '{sName}'",
+                                    StepOrder = 2,
+                                    StepRole = "Service"
+                                });
+                            }
+                        }
+
+                        // Check if this service makes HTTP backend calls
+                        foreach (var m in targetClass.Methods)
+                        {
+                            foreach (var hc in m.HttpCalls)
+                            {
+                                tier2Steps.Add(new ApiCallStep
+                                {
+                                    TargetTypeName = "HttpClient",
+                                    MemberName = hc.Method,
+                                    LineNumber = hc.LineNumber,
+                                    CodeSnippet = hc.CodeSnippet,
+                                    Reason = $"{targetClass.Name}.{m.Name}() sends HTTP {hc.Method} to '{hc.Url}'",
+                                    StepOrder = 2,
+                                    StepRole = "Gateway / Client"
+                                });
+                            }
+                        }
+                    }
+                }
+
+                var seenT2 = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var s in tier2Steps)
+                {
+                    if (seenT2.Add(s.TargetTypeName + s.MemberName) && ep.DownstreamCalls.All(d => !string.Equals(d.TargetTypeName, s.TargetTypeName, StringComparison.OrdinalIgnoreCase)))
                     {
                         ep.DownstreamCalls.Add(s);
                     }
@@ -359,5 +568,148 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
         if (typeName.EndsWith("DbContext", StringComparison.OrdinalIgnoreCase) || typeName.EndsWith("Context", StringComparison.OrdinalIgnoreCase) || typeName.EndsWith("Database", StringComparison.OrdinalIgnoreCase)) return "Database";
         if (typeName.EndsWith("Dto", StringComparison.OrdinalIgnoreCase) || typeName.EndsWith("Model", StringComparison.OrdinalIgnoreCase) || typeName.EndsWith("Request", StringComparison.OrdinalIgnoreCase) || typeName.EndsWith("Response", StringComparison.OrdinalIgnoreCase)) return "DTO / Request";
         return "Component";
+    }
+
+    private static string? ResolveTargetTsOrCompanionFile(
+        string currentDir,
+        string specifier,
+        string repoPath,
+        IReadOnlyList<ChangedFile> changedFiles)
+    {
+        if (string.IsNullOrWhiteSpace(specifier)) return null;
+
+        var clean = specifier.Trim('\'', '"', ' ');
+
+        // 1. Relative path resolution (./ or ../)
+        if (clean.StartsWith('.'))
+        {
+            var resolved = NormalizeRelativePath(currentDir, clean).Replace('\\', '/');
+
+            // Match against changed files
+            var match = changedFiles.FirstOrDefault(f =>
+            {
+                var p = f.Path.Replace('\\', '/');
+                return p.Equals(resolved, StringComparison.OrdinalIgnoreCase) ||
+                       p.Equals(resolved + ".ts", StringComparison.OrdinalIgnoreCase) ||
+                       p.Equals(resolved + ".tsx", StringComparison.OrdinalIgnoreCase) ||
+                       p.Equals(resolved + "/index.ts", StringComparison.OrdinalIgnoreCase) ||
+                       p.StartsWith(resolved + ".", StringComparison.OrdinalIgnoreCase);
+            });
+
+            if (match != null) return match.Path;
+
+            // Match on disk in repository
+            if (Directory.Exists(repoPath))
+            {
+                var candidatePaths = new[]
+                {
+                    Path.Combine(repoPath, resolved),
+                    Path.Combine(repoPath, resolved + ".ts"),
+                    Path.Combine(repoPath, resolved + ".tsx"),
+                    Path.Combine(repoPath, resolved, "index.ts")
+                };
+
+                foreach (var cand in candidatePaths)
+                {
+                    if (File.Exists(cand))
+                    {
+                        return Path.GetRelativePath(repoPath, cand).Replace('\\', '/');
+                    }
+                }
+            }
+        }
+        else
+        {
+            // 2. TypeScript Path Alias (e.g. @app/core/services/state.service)
+            var specifierClean = clean.TrimStart('@');
+            var slashIdx = specifierClean.IndexOf('/');
+            var subPath = slashIdx >= 0 ? specifierClean.Substring(slashIdx + 1) : specifierClean;
+
+            var match = changedFiles.FirstOrDefault(f =>
+                f.Path.Replace('\\', '/').Contains(subPath, StringComparison.OrdinalIgnoreCase));
+
+            if (match != null) return match.Path;
+
+            if (Directory.Exists(repoPath))
+            {
+                try
+                {
+                    var fileName = Path.GetFileName(subPath);
+                    if (!fileName.EndsWith(".ts")) fileName += ".ts";
+
+                    var found = Directory.GetFiles(repoPath, fileName, SearchOption.AllDirectories)
+                        .FirstOrDefault(c => !c.Contains("\\node_modules\\") && !c.Contains("/node_modules/") && !c.Contains("\\.git\\"));
+
+                    if (found != null)
+                    {
+                        return Path.GetRelativePath(repoPath, found).Replace('\\', '/');
+                    }
+                }
+                catch { }
+            }
+        }
+
+        return null;
+    }
+
+    private static string? ResolveAngularClassFile(
+        string className,
+        Dictionary<string, TypeScriptParsedFile> tsParsed,
+        string repoPath,
+        IReadOnlyList<ChangedFile> changedFiles)
+    {
+        if (string.IsNullOrWhiteSpace(className) || IsBuiltInType(className)) return null;
+
+        // 1. Check in already parsed TypeScript files
+        var directMatch = tsParsed.FirstOrDefault(kvp =>
+            kvp.Value.ExportedSymbols.Contains(className) ||
+            kvp.Value.AngularClasses.Any(c => string.Equals(c.Name, className, StringComparison.OrdinalIgnoreCase)));
+
+        if (!string.IsNullOrEmpty(directMatch.Key))
+        {
+            return directMatch.Key;
+        }
+
+        // 2. Check in changed files by name convention (e.g. OrderService -> order.service.ts)
+        var matchedFile = changedFiles.FirstOrDefault(f =>
+        {
+            var fn = Path.GetFileNameWithoutExtension(f.Path).Replace(".", "");
+            return fn.Equals(className, StringComparison.OrdinalIgnoreCase);
+        });
+
+        if (matchedFile != null) return matchedFile.Path;
+
+        // 3. Search disk for matching typescript file
+        if (Directory.Exists(repoPath))
+        {
+            try
+            {
+                var files = Directory.GetFiles(repoPath, "*.ts", SearchOption.AllDirectories);
+                foreach (var f in files)
+                {
+                    if (f.Contains("\\node_modules\\") || f.Contains("/node_modules/") || f.Contains("\\dist\\") || f.Contains("\\.git\\"))
+                    {
+                        continue;
+                    }
+
+                    var fn = Path.GetFileNameWithoutExtension(f).Replace(".", "");
+                    if (fn.Equals(className, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return Path.GetRelativePath(repoPath, f).Replace('\\', '/');
+                    }
+                }
+            }
+            catch { }
+        }
+
+        return null;
+    }
+
+    private static bool IsBuiltInType(string name)
+    {
+        return name is "string" or "number" or "boolean" or "any" or "void" or "unknown"
+            or "never" or "object" or "Function" or "Array" or "Date" or "RegExp" or "Promise"
+            or "Observable" or "Subject" or "BehaviorSubject" or "ElementRef" or "ChangeDetectorRef"
+            or "Renderer2" or "Router" or "ActivatedRoute" or "HttpClient" or "FormBuilder" or "CommonModule" or "FormsModule";
     }
 }
