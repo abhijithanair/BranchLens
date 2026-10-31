@@ -21,6 +21,7 @@ public class BranchComparison
     public List<ChangeGroup> Groups { get; set; } = new();
     public List<DependencyNode> GraphNodes { get; set; } = new();
     public List<DependencyEdge> GraphEdges { get; set; } = new();
+    public List<ApiEndpointInfo> Endpoints { get; set; } = new();
     public BranchCoverageReport? CoverageReport { get; set; }
     public DateTime AnalyzedAt { get; set; } = DateTime.UtcNow;
 }

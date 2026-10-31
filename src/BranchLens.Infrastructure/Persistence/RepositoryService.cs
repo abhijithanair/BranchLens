@@ -230,11 +230,17 @@ public class RepositoryService : IRepositoryService
         }
 
         // Run Roslyn & TypeScript deterministic syntax analysis if available
+        var endpoints = new List<ApiEndpointInfo>();
         if (_codeAnalysisService != null)
         {
             try
             {
                 var analysis = await _codeAnalysisService.AnalyzeFilesAsync(normalizedPath, changedFiles, baseRef, targetRef, ct);
+                if (analysis.Endpoints != null && analysis.Endpoints.Count > 0)
+                {
+                    endpoints.AddRange(analysis.Endpoints);
+                }
+
                 foreach (var edge in analysis.DiscoveredEdges)
                 {
                     if (!edges.Any(e => e.SourceId == edge.SourceId && e.TargetId == edge.TargetId && e.RelationshipType == edge.RelationshipType))
@@ -308,6 +314,7 @@ public class RepositoryService : IRepositoryService
             Commits = commits,
             GraphNodes = nodes,
             GraphEdges = edges,
+            Endpoints = endpoints,
             CoverageReport = coverageReport,
             AnalyzedAt = DateTime.UtcNow
         };

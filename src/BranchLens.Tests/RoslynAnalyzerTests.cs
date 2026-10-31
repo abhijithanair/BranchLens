@@ -126,4 +126,42 @@ public class RoslynAnalyzerTests
         type.Evidences.Should().Contain(e => e.TargetTypeName == "IPartsInventoryServiceApi");
         type.Evidences.Should().Contain(e => e.TargetTypeName == "ServiceUrlKeys");
     }
+
+    [Fact]
+    public void CSharpSyntaxTreeAnalyzer_ShouldExtractControllerEndpointsAndDownstreamCalls()
+    {
+        var code = """
+        namespace SampleApp.Api.Controllers;
+
+        public class PaymentsController
+        {
+            private readonly IPaymentService _paymentService;
+
+            public PaymentsController(IPaymentService paymentService)
+            {
+                _paymentService = paymentService;
+            }
+
+            public async Task<bool> SubmitPayment(PaymentRequest request)
+            {
+                return await _paymentService.ProcessOrderPaymentAsync(request);
+            }
+        }
+        """;
+
+        var analyzer = new CSharpSyntaxTreeAnalyzer();
+        var result = analyzer.Parse("src/Api/Controllers/PaymentsController.cs", code);
+
+        result.Endpoints.Should().NotBeEmpty();
+        var endpoint = result.Endpoints.First(e => e.ActionName == "SubmitPayment");
+        endpoint.HttpVerb.Should().Be("POST");
+        endpoint.RouteTemplate.Should().Contain("payments");
+        endpoint.DownstreamCalls.Should().NotBeEmpty();
+
+        var call = endpoint.DownstreamCalls.First();
+        call.TargetTypeName.Should().Be("IPaymentService");
+        call.MemberName.Should().Be("ProcessOrderPaymentAsync");
+        call.LineNumber.Should().BeGreaterThan(0);
+        call.CodeSnippet.Should().Contain("_paymentService.ProcessOrderPaymentAsync");
+    }
 }

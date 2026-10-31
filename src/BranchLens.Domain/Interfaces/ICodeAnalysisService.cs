@@ -5,7 +5,8 @@ namespace BranchLens.Domain.Interfaces;
 public record AnalysisResult(
     List<DependencyEdge> DiscoveredEdges,
     List<DependencyNode> SymbolNodes,
-    Dictionary<string, List<CodeSymbol>> FileSymbols
+    Dictionary<string, List<CodeSymbol>> FileSymbols,
+    List<ApiEndpointInfo>? Endpoints = null
 );
 
 public interface ICodeAnalysisService

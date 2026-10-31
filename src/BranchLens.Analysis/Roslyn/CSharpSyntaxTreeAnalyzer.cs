@@ -18,6 +18,10 @@ public class ParsedTypeInfo
     public HashSet<string> InstantiatedTypeNames { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public List<CodeSymbol> Members { get; set; } = new();
     public List<MemberEvidence> Evidences { get; set; } = new();
+    public bool IsController { get; set; }
+    public string RoutePrefix { get; set; } = string.Empty;
+    public Dictionary<string, string> FieldTypeMap { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public List<ApiEndpointInfo> Endpoints { get; set; } = new();
 }
 
 public class MemberEvidence
@@ -35,6 +39,7 @@ public class ParsedFileResult
     public List<string> Usings { get; set; } = new();
     public List<ParsedTypeInfo> Types { get; set; } = new();
     public List<CodeSymbol> AllSymbols { get; set; } = new();
+    public List<ApiEndpointInfo> Endpoints { get; set; } = new();
 }
 
 public class CSharpSyntaxTreeAnalyzer
@@ -55,6 +60,8 @@ public class CSharpSyntaxTreeAnalyzer
 
         foreach (var type in walker.Types)
         {
+            result.Endpoints.AddRange(type.Endpoints);
+
             result.AllSymbols.Add(new CodeSymbol
             {
                 Id = $"{filePath}#{type.Name}",
@@ -159,6 +166,43 @@ public class CSharpSyntaxTreeAnalyzer
                 LineNumber = line
             };
 
+            if (kind == SymbolKind.Class)
+            {
+                var isController = name.EndsWith("Controller", StringComparison.OrdinalIgnoreCase)
+                    || (baseList != null && baseList.Types.Any(t => t.Type.ToString().Contains("Controller")))
+                    || node.AttributeLists.Any(al => al.Attributes.Any(a => a.Name.ToString().Contains("ApiController") || a.Name.ToString().Contains("Route")));
+
+                typeInfo.IsController = isController;
+
+                if (isController)
+                {
+                    var routeAttr = node.AttributeLists
+                        .SelectMany(al => al.Attributes)
+                        .FirstOrDefault(a => a.Name.ToString().Equals("Route", StringComparison.OrdinalIgnoreCase) || a.Name.ToString().Equals("RouteAttribute", StringComparison.OrdinalIgnoreCase));
+
+                    var routeTemplate = "";
+                    if (routeAttr?.ArgumentList != null && routeAttr.ArgumentList.Arguments.Count > 0)
+                    {
+                        routeTemplate = routeAttr.ArgumentList.Arguments[0].ToString().Trim('"', ' ', '@');
+                    }
+
+                    var ctrlShortName = name.EndsWith("Controller", StringComparison.OrdinalIgnoreCase)
+                        ? name.Substring(0, name.Length - 10)
+                        : name;
+
+                    if (string.IsNullOrEmpty(routeTemplate))
+                    {
+                        routeTemplate = $"api/{ctrlShortName.ToLowerInvariant()}";
+                    }
+                    else
+                    {
+                        routeTemplate = routeTemplate.Replace("[controller]", ctrlShortName.ToLowerInvariant());
+                    }
+
+                    typeInfo.RoutePrefix = routeTemplate.Trim('/');
+                }
+            }
+
             if (baseList != null)
             {
                 foreach (var baseType in baseList.Types)
@@ -198,6 +242,19 @@ public class CSharpSyntaxTreeAnalyzer
             _currentType = prevType;
         }
 
+        public override void VisitFieldDeclaration(FieldDeclarationSyntax node)
+        {
+            if (_currentType != null)
+            {
+                var typeName = GetSimpleTypeName(node.Declaration.Type);
+                foreach (var variable in node.Declaration.Variables)
+                {
+                    _currentType.FieldTypeMap[variable.Identifier.Text] = typeName;
+                }
+            }
+            base.VisitFieldDeclaration(node);
+        }
+
         public override void VisitConstructorDeclaration(ConstructorDeclarationSyntax node)
         {
             if (_currentType != null)
@@ -220,6 +277,7 @@ public class CSharpSyntaxTreeAnalyzer
                     if (param.Type != null)
                     {
                         var paramTypeName = GetSimpleTypeName(param.Type);
+                        _currentType.FieldTypeMap[param.Identifier.Text] = paramTypeName;
                         _currentType.ReferencedTypeNames.Add(paramTypeName);
 
                         var paramLineIndex = param.GetLocation().GetLineSpan().StartLinePosition.Line;
@@ -237,6 +295,19 @@ public class CSharpSyntaxTreeAnalyzer
                             CodeSnippet = paramLineText,
                             Reason = $"Dependency injected via constructor parameter '{param.Identifier.Text}' ({paramTypeName})"
                         });
+                    }
+                }
+
+                if (node.Body != null)
+                {
+                    foreach (var stmt in node.Body.DescendantNodes().OfType<AssignmentExpressionSyntax>())
+                    {
+                        var left = stmt.Left.ToString();
+                        var right = stmt.Right.ToString();
+                        if (_currentType.FieldTypeMap.TryGetValue(right, out var mappedType))
+                        {
+                            _currentType.FieldTypeMap[left] = mappedType;
+                        }
                     }
                 }
             }
@@ -302,9 +373,172 @@ public class CSharpSyntaxTreeAnalyzer
                         });
                     }
                 }
+
+                // If current type is a Controller, extract endpoint & action call graph
+                if (_currentType.IsController && node.Modifiers.Any(m => m.Text == "public") && !node.Modifiers.Any(m => m.Text == "static"))
+                {
+                    ExtractControllerEndpoint(node, line, lineText);
+                }
             }
 
             base.VisitMethodDeclaration(node);
+        }
+
+        private void ExtractControllerEndpoint(MethodDeclarationSyntax node, int line, string lineText)
+        {
+            var methodName = node.Identifier.Text;
+            if (methodName is "Dispose" or "ToString" or "Equals" or "GetHashCode") return;
+
+            var httpVerb = "GET";
+            var routeSuffix = "";
+
+            var httpAttr = node.AttributeLists
+                .SelectMany(al => al.Attributes)
+                .FirstOrDefault(a => a.Name.ToString().StartsWith("Http", StringComparison.OrdinalIgnoreCase) || a.Name.ToString().Equals("Route", StringComparison.OrdinalIgnoreCase));
+
+            if (httpAttr != null)
+            {
+                var attrName = httpAttr.Name.ToString();
+                if (attrName.StartsWith("HttpPost", StringComparison.OrdinalIgnoreCase)) httpVerb = "POST";
+                else if (attrName.StartsWith("HttpPut", StringComparison.OrdinalIgnoreCase)) httpVerb = "PUT";
+                else if (attrName.StartsWith("HttpDelete", StringComparison.OrdinalIgnoreCase)) httpVerb = "DELETE";
+                else if (attrName.StartsWith("HttpPatch", StringComparison.OrdinalIgnoreCase)) httpVerb = "PATCH";
+                else if (attrName.StartsWith("HttpHead", StringComparison.OrdinalIgnoreCase)) httpVerb = "HEAD";
+                else if (attrName.StartsWith("HttpOptions", StringComparison.OrdinalIgnoreCase)) httpVerb = "OPTIONS";
+                else if (attrName.StartsWith("HttpGet", StringComparison.OrdinalIgnoreCase)) httpVerb = "GET";
+
+                if (httpAttr.ArgumentList != null && httpAttr.ArgumentList.Arguments.Count > 0)
+                {
+                    routeSuffix = httpAttr.ArgumentList.Arguments[0].ToString().Trim('"', ' ', '@');
+                }
+            }
+            else
+            {
+                if (methodName.StartsWith("Post", StringComparison.OrdinalIgnoreCase) ||
+                    methodName.StartsWith("Create", StringComparison.OrdinalIgnoreCase) ||
+                    methodName.StartsWith("Add", StringComparison.OrdinalIgnoreCase) ||
+                    methodName.StartsWith("Submit", StringComparison.OrdinalIgnoreCase) ||
+                    methodName.StartsWith("Process", StringComparison.OrdinalIgnoreCase) ||
+                    methodName.StartsWith("Pay", StringComparison.OrdinalIgnoreCase) ||
+                    methodName.StartsWith("Checkout", StringComparison.OrdinalIgnoreCase) ||
+                    methodName.StartsWith("Handle", StringComparison.OrdinalIgnoreCase))
+                {
+                    httpVerb = "POST";
+                }
+                else if (methodName.StartsWith("Put", StringComparison.OrdinalIgnoreCase) ||
+                         methodName.StartsWith("Update", StringComparison.OrdinalIgnoreCase) ||
+                         methodName.StartsWith("Modify", StringComparison.OrdinalIgnoreCase))
+                {
+                    httpVerb = "PUT";
+                }
+                else if (methodName.StartsWith("Delete", StringComparison.OrdinalIgnoreCase) ||
+                         methodName.StartsWith("Remove", StringComparison.OrdinalIgnoreCase))
+                {
+                    httpVerb = "DELETE";
+                }
+                else
+                {
+                    httpVerb = "GET";
+                }
+
+                routeSuffix = methodName;
+            }
+
+            var fullRoute = string.IsNullOrEmpty(routeSuffix)
+                ? $"/{_currentType!.RoutePrefix}"
+                : $"/{_currentType!.RoutePrefix}/{routeSuffix.TrimStart('/')}";
+
+            var downstreamCalls = new List<ApiCallStep>();
+            var body = (SyntaxNode?)node.Body ?? node.ExpressionBody;
+            if (body != null)
+            {
+                int stepOrder = 1;
+                foreach (var inv in body.DescendantNodes().OfType<InvocationExpressionSyntax>())
+                {
+                    if (inv.Expression is MemberAccessExpressionSyntax ma)
+                    {
+                        var receiver = ma.Expression.ToString();
+                        var calledMethod = ma.Name.Identifier.Text;
+                        string? targetType = null;
+
+                        if (_currentType!.FieldTypeMap.TryGetValue(receiver, out var fType))
+                        {
+                            targetType = fType;
+                        }
+                        else if (receiver.Length > 0 && char.IsUpper(receiver[0]) && !IsBuiltInType(receiver))
+                        {
+                            targetType = receiver;
+                        }
+
+                        if (!string.IsNullOrEmpty(targetType) && !IsBuiltInType(targetType) && targetType != _currentType.Name)
+                        {
+                            var invLine = inv.GetLocation().GetLineSpan().StartLinePosition.Line;
+                            var invText = GetSourceLine(node.SyntaxTree, invLine);
+                            if (string.IsNullOrWhiteSpace(invText)) invText = inv.ToString();
+
+                            downstreamCalls.Add(new ApiCallStep
+                            {
+                                TargetTypeName = targetType,
+                                MemberName = calledMethod,
+                                LineNumber = invLine + 1,
+                                CodeSnippet = invText,
+                                Reason = $"Action '{methodName}' invokes '{targetType}.{calledMethod}()'",
+                                StepOrder = stepOrder++,
+                                StepRole = InferRole(targetType)
+                            });
+                        }
+                    }
+                }
+
+                foreach (var obj in body.DescendantNodes().OfType<ObjectCreationExpressionSyntax>())
+                {
+                    if (obj.Type != null)
+                    {
+                        var objTypeName = GetSimpleTypeName(obj.Type);
+                        if (!string.IsNullOrEmpty(objTypeName) && !IsBuiltInType(objTypeName) && objTypeName != _currentType!.Name)
+                        {
+                            var objLine = obj.GetLocation().GetLineSpan().StartLinePosition.Line;
+                            var objText = GetSourceLine(node.SyntaxTree, objLine);
+                            if (string.IsNullOrWhiteSpace(objText)) objText = obj.ToString();
+
+                            downstreamCalls.Add(new ApiCallStep
+                            {
+                                TargetTypeName = objTypeName,
+                                MemberName = "new",
+                                LineNumber = objLine + 1,
+                                CodeSnippet = objText,
+                                Reason = $"Action '{methodName}' instantiates '{objTypeName}'",
+                                StepOrder = stepOrder++,
+                                StepRole = InferRole(objTypeName)
+                            });
+                        }
+                    }
+                }
+            }
+
+            _currentType!.Endpoints.Add(new ApiEndpointInfo
+            {
+                Id = $"{_filePath}#{_currentType.Name}.{methodName}",
+                ControllerName = _currentType.Name,
+                ControllerFilePath = _filePath,
+                ActionName = methodName,
+                HttpVerb = httpVerb,
+                RouteTemplate = fullRoute,
+                LineNumber = line,
+                CodeSnippet = lineText,
+                DownstreamCalls = downstreamCalls
+            });
+        }
+
+        private static string InferRole(string typeName)
+        {
+            if (typeName.EndsWith("Controller", StringComparison.OrdinalIgnoreCase)) return "Controller";
+            if (typeName.EndsWith("Service", StringComparison.OrdinalIgnoreCase) || typeName.EndsWith("Manager", StringComparison.OrdinalIgnoreCase) || typeName.EndsWith("Handler", StringComparison.OrdinalIgnoreCase)) return "Service";
+            if (typeName.EndsWith("Repository", StringComparison.OrdinalIgnoreCase) || typeName.EndsWith("Repo", StringComparison.OrdinalIgnoreCase)) return "Repository";
+            if (typeName.EndsWith("Gateway", StringComparison.OrdinalIgnoreCase) || typeName.EndsWith("Client", StringComparison.OrdinalIgnoreCase) || typeName.EndsWith("Adapter", StringComparison.OrdinalIgnoreCase)) return "Gateway / Client";
+            if (typeName.EndsWith("DbContext", StringComparison.OrdinalIgnoreCase) || typeName.EndsWith("Context", StringComparison.OrdinalIgnoreCase) || typeName.EndsWith("Database", StringComparison.OrdinalIgnoreCase)) return "Database";
+            if (typeName.EndsWith("Dto", StringComparison.OrdinalIgnoreCase) || typeName.EndsWith("Model", StringComparison.OrdinalIgnoreCase) || typeName.EndsWith("Request", StringComparison.OrdinalIgnoreCase) || typeName.EndsWith("Response", StringComparison.OrdinalIgnoreCase)) return "DTO / Request";
+            return "Component";
         }
 
         public override void VisitPropertyDeclaration(PropertyDeclarationSyntax node)

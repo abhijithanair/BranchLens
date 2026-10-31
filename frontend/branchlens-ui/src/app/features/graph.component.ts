@@ -1,11 +1,19 @@
-import { Component, ElementRef, OnInit, OnDestroy, ViewChild, effect, signal } from '@angular/core';
+import { Component, ElementRef, OnInit, OnDestroy, ViewChild, effect, signal, computed } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import cytoscape, { Core, EventObject } from 'cytoscape';
 import dagre from 'cytoscape-dagre';
 import fcose from 'cytoscape-fcose';
 import { StateService } from '../core/services/state.service';
-import { DependencyNode, DependencyEdge, RelationshipType, SourceEvidence, ChangedFile } from '../core/models/models';
+import { 
+  DependencyNode, 
+  DependencyEdge, 
+  RelationshipType, 
+  SourceEvidence, 
+  ChangedFile, 
+  ApiEndpointInfo, 
+  ApiCallStep 
+} from '../core/models/models';
 
 cytoscape.use(dagre);
 cytoscape.use(fcose);
@@ -42,116 +50,292 @@ export interface HoveredEdgeInfo {
           (click)="$event.stopPropagation()"
           class="absolute top-3 left-3 z-20 flex flex-wrap items-center gap-2 bg-[var(--bg-surface-elevated)] border border-[var(--border-default)] p-1.5 rounded-lg shadow-xl text-xs backdrop-blur-md max-w-[calc(100%-24px)]">
           
-          <!-- Layout Selector -->
-          <div class="flex items-center space-x-1 border-r border-[var(--border-subtle)] pr-2">
-            <span class="text-[10px] text-[var(--text-muted)] font-medium">Layout:</span>
-            <select 
-              [(ngModel)]="currentLayout" 
-              (ngModelChange)="applyLayout()"
-              class="bg-transparent text-[var(--text-primary)] font-medium outline-none cursor-pointer text-xs">
-              <option value="dagre" class="bg-[var(--bg-surface)]">Hierarchical (Dagre)</option>
-              <option value="fcose" class="bg-[var(--bg-surface)]">Clustered (fCoSE)</option>
-              <option value="concentric" class="bg-[var(--bg-surface)]">Concentric</option>
-            </select>
-          </div>
-
-          <!-- Graph Scope Toggle (Branch Changes vs Full Context) -->
+          <!-- View Mode Toggle: Dependency Graph vs API Route Map -->
           <div class="flex items-center bg-[var(--bg-canvas)] rounded-md p-0.5 border border-[var(--border-subtle)] border-r border-[var(--border-subtle)] pr-0.5">
             <button 
-              (click)="setGraphScope('branch')"
-              [class.bg-[var(--bg-surface-hover)]]="graphScope() === 'branch'"
-              [class.text-indigo-400]="graphScope() === 'branch'"
-              [class.font-semibold]="graphScope() === 'branch'"
-              [class.text-[var(--text-muted)]]="graphScope() !== 'branch'"
+              (click)="setViewMode('dependency')"
+              [class.bg-[var(--bg-surface-hover)]]="graphViewMode() === 'dependency'"
+              [class.text-indigo-400]="graphViewMode() === 'dependency'"
+              [class.font-semibold]="graphViewMode() === 'dependency'"
+              [class.text-[var(--text-muted)]]="graphViewMode() !== 'dependency'"
               class="flex items-center space-x-1 px-2 py-1 rounded text-[11px] transition-colors cursor-pointer"
-              title="Default: Show only files modified or added in this branch">
+              title="Full structural dependency graph">
               <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <line x1="6" y1="3" x2="6" y2="15"></line>
-                <circle cx="18" cy="6" r="3"></circle>
-                <circle cx="6" cy="18" r="3"></circle>
-                <path d="M18 9a9 9 0 0 1-9 9"></path>
+                <circle cx="18" cy="5" r="3"></circle>
+                <circle cx="6" cy="12" r="3"></circle>
+                <circle cx="18" cy="19" r="3"></circle>
+                <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line>
+                <line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line>
               </svg>
-              <span>Branch Changes</span>
+              <span>Dependency Graph</span>
             </button>
+
             <button 
-              (click)="setGraphScope('full')"
-              [class.bg-[var(--bg-surface-hover)]]="graphScope() === 'full'"
-              [class.text-cyan-400]="graphScope() === 'full'"
-              [class.font-semibold]="graphScope() === 'full'"
-              [class.text-[var(--text-muted)]]="graphScope() !== 'full'"
+              (click)="setViewMode('routemap')"
+              [class.bg-indigo-600]="graphViewMode() === 'routemap'"
+              [class.text-white]="graphViewMode() === 'routemap'"
+              [class.font-semibold]="graphViewMode() === 'routemap'"
+              [class.text-[var(--text-muted)]]="graphViewMode() !== 'routemap'"
               class="flex items-center space-x-1 px-2 py-1 rounded text-[11px] transition-colors cursor-pointer"
-              title="Show branch changes plus connected unchanged base repository files">
+              title="API Route Map: Select an API Controller & endpoint to see its downstream invocation chain">
               <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <circle cx="12" cy="12" r="10"></circle>
-                <line x1="2" y1="12" x2="22" y2="12"></line>
-                <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1 4-10z"></path>
+                <circle cx="6" cy="19" r="3"></circle>
+                <path d="M9 19h8.5a4.5 4.5 0 0 0 0-9H5a3 3 0 0 1 0-6h14"></path>
+                <polyline points="16 1 19 4 16 7"></polyline>
               </svg>
-              <span>Full Context</span>
+              <span>API Route Map</span>
             </button>
           </div>
 
-          <!-- Interaction Mode Toggle (Pan Canvas vs Move Boxes) -->
-          <div class="flex items-center bg-[var(--bg-canvas)] rounded-md p-0.5 border border-[var(--border-subtle)] border-r border-[var(--border-subtle)] pr-0.5">
-            <button 
-              (click)="setInteractionMode('pan')"
-              [class.bg-[var(--bg-surface-hover)]]="graphInteractionMode() === 'pan'"
-              [class.text-[var(--text-primary)]]="graphInteractionMode() === 'pan'"
-              [class.font-semibold]="graphInteractionMode() === 'pan'"
-              [class.text-[var(--text-muted)]]="graphInteractionMode() !== 'pan'"
-              class="flex items-center space-x-1 px-2 py-1 rounded text-[11px] transition-colors cursor-pointer"
-              title="Pan Canvas Mode: Dragging anywhere moves the whole canvas">
-              <svg class="w-3.5 h-3.5 text-indigo-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M18 11V6a2 2 0 0 0-2-2v0a2 2 0 0 0-2 2v0"></path>
-                <path d="M14 10V4a2 2 0 0 0-2-2v0a2 2 0 0 0-2 2v6"></path>
-                <path d="M10 10.5V6a2 2 0 0 0-2-2v0a2 2 0 0 0-2 2v8"></path>
-                <path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"></path>
-              </svg>
-              <span>Pan Canvas</span>
-            </button>
+          <!-- CONTROLS FOR DEPENDENCY GRAPH MODE -->
+          @if (graphViewMode() === 'dependency') {
+            
+            <!-- Layout Selector -->
+            <div class="flex items-center space-x-1 border-r border-[var(--border-subtle)] pr-2">
+              <span class="text-[10px] text-[var(--text-muted)] font-medium">Layout:</span>
+              <select 
+                [(ngModel)]="currentLayout" 
+                (ngModelChange)="applyLayout()"
+                class="bg-transparent text-[var(--text-primary)] font-medium outline-none cursor-pointer text-xs">
+                <option value="dagre" class="bg-[var(--bg-surface)]">Hierarchical (Dagre)</option>
+                <option value="fcose" class="bg-[var(--bg-surface)]">Clustered (fCoSE)</option>
+                <option value="concentric" class="bg-[var(--bg-surface)]">Concentric</option>
+              </select>
+            </div>
 
+            <!-- Graph Scope Toggle (Branch Changes vs Full Context) -->
+            <div class="flex items-center bg-[var(--bg-canvas)] rounded-md p-0.5 border border-[var(--border-subtle)] border-r border-[var(--border-subtle)] pr-0.5">
+              <button 
+                (click)="setGraphScope('branch')"
+                [class.bg-[var(--bg-surface-hover)]]="graphScope() === 'branch'"
+                [class.text-indigo-400]="graphScope() === 'branch'"
+                [class.font-semibold]="graphScope() === 'branch'"
+                [class.text-[var(--text-muted)]]="graphScope() !== 'branch'"
+                class="flex items-center space-x-1 px-2 py-1 rounded text-[11px] transition-colors cursor-pointer"
+                title="Default: Show only files modified or added in this branch">
+                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <line x1="6" y1="3" x2="6" y2="15"></line>
+                  <circle cx="18" cy="6" r="3"></circle>
+                  <circle cx="6" cy="18" r="3"></circle>
+                  <path d="M18 9a9 9 0 0 1-9 9"></path>
+                </svg>
+                <span>Branch Changes</span>
+              </button>
+              <button 
+                (click)="setGraphScope('full')"
+                [class.bg-[var(--bg-surface-hover)]]="graphScope() === 'full'"
+                [class.text-cyan-400]="graphScope() === 'full'"
+                [class.font-semibold]="graphScope() === 'full'"
+                [class.text-[var(--text-muted)]]="graphScope() !== 'full'"
+                class="flex items-center space-x-1 px-2 py-1 rounded text-[11px] transition-colors cursor-pointer"
+                title="Show branch changes plus connected unchanged base repository files">
+                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <circle cx="12" cy="12" r="10"></circle>
+                  <line x1="2" y1="12" x2="22" y2="12"></line>
+                  <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1 4-10z"></path>
+                </svg>
+                <span>Full Context</span>
+              </button>
+            </div>
+
+            <!-- Interaction Mode Toggle (Pan Canvas vs Move Boxes) -->
+            <div class="flex items-center bg-[var(--bg-canvas)] rounded-md p-0.5 border border-[var(--border-subtle)] border-r border-[var(--border-subtle)] pr-0.5">
+              <button 
+                (click)="setInteractionMode('pan')"
+                [class.bg-[var(--bg-surface-hover)]]="graphInteractionMode() === 'pan'"
+                [class.text-[var(--text-primary)]]="graphInteractionMode() === 'pan'"
+                [class.font-semibold]="graphInteractionMode() === 'pan'"
+                [class.text-[var(--text-muted)]]="graphInteractionMode() !== 'pan'"
+                class="flex items-center space-x-1 px-2 py-1 rounded text-[11px] transition-colors cursor-pointer"
+                title="Pan Canvas Mode: Dragging anywhere moves the whole canvas">
+                <svg class="w-3.5 h-3.5 text-indigo-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M18 11V6a2 2 0 0 0-2-2v0a2 2 0 0 0-2 2v0"></path>
+                  <path d="M14 10V4a2 2 0 0 0-2-2v0a2 2 0 0 0-2 2v6"></path>
+                  <path d="M10 10.5V6a2 2 0 0 0-2-2v0a2 2 0 0 0-2 2v8"></path>
+                  <path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"></path>
+                </svg>
+                <span>Pan Canvas</span>
+              </button>
+
+              <button 
+                (click)="setInteractionMode('move')"
+                [class.bg-indigo-600]="graphInteractionMode() === 'move'"
+                [class.text-white]="graphInteractionMode() === 'move'"
+                [class.font-semibold]="graphInteractionMode() === 'move'"
+                [class.text-[var(--text-muted)]]="graphInteractionMode() !== 'move'"
+                class="flex items-center space-x-1 px-2 py-1 rounded text-[11px] transition-colors cursor-pointer"
+                title="Move Boxes Mode: Drag individual sections and boxes to reposition">
+                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <polyline points="5 9 2 12 5 15"></polyline>
+                  <polyline points="9 5 12 2 15 5"></polyline>
+                  <polyline points="15 19 12 22 9 19"></polyline>
+                  <polyline points="19 9 22 12 19 15"></polyline>
+                  <line x1="2" y1="12" x2="22" y2="12"></line>
+                  <line x1="12" y1="2" x2="12" y2="22"></line>
+                </svg>
+                <span>Move Boxes</span>
+              </button>
+            </div>
+
+            <!-- Relations Filter Dropdown (All on by default, can turn off individually) -->
+            <div class="relative border-r border-[var(--border-subtle)] pr-2">
+              <button 
+                (click)="toggleRelationsMenu()"
+                [class.bg-[var(--bg-surface-hover)]]="isRelationsMenuOpen()"
+                class="flex items-center space-x-1.5 px-2 py-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[11px] font-medium text-[var(--text-primary)] transition-colors cursor-pointer"
+                title="Filter relationship lines in the graph (All enabled by default)">
+                <span class="w-2 h-2 rounded-full" [ngClass]="activeRelationKeys().size > 0 ? 'bg-indigo-400' : 'bg-slate-500'"></span>
+                <span>Relations ({{ activeRelationKeys().size }}/5)</span>
+                <svg class="w-3 h-3 text-[var(--text-muted)] transition-transform" [class.rotate-180]="isRelationsMenuOpen()" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <polyline points="6 9 12 15 18 9"></polyline>
+                </svg>
+              </button>
+
+              <!-- Floating Relations Filter Popover -->
+              @if (isRelationsMenuOpen()) {
+                <div 
+                  (mousedown)="$event.stopPropagation()"
+                  (pointerdown)="$event.stopPropagation()"
+                  (click)="$event.stopPropagation()"
+                  class="absolute top-8 left-0 z-40 w-72 rounded-xl bg-[var(--bg-surface-elevated)] border border-[var(--border-default)] p-3 shadow-2xl backdrop-blur-md space-y-2.5 text-xs text-[var(--text-primary)] ring-1 ring-white/10 animate-in fade-in zoom-in-95 duration-100">
+                  
+                  <div class="flex items-center justify-between border-b border-[var(--border-subtle)] pb-2">
+                    <span class="font-semibold text-[11px] text-[var(--text-muted)] uppercase tracking-wider">Edge Relationships</span>
+                    <div class="flex items-center space-x-2 text-[10px]">
+                      <button (click)="selectAllRelations()" class="text-indigo-400 hover:text-indigo-300 font-medium cursor-pointer">All</button>
+                      <span class="text-[var(--border-subtle)]">|</span>
+                      <button (click)="deselectAllRelations()" class="text-[var(--text-muted)] hover:text-[var(--text-primary)] font-medium cursor-pointer">None</button>
+                    </div>
+                  </div>
+
+                  <div class="space-y-1.5">
+                    <!-- Calls -->
+                    <label class="flex items-center justify-between p-1.5 rounded hover:bg-[var(--bg-surface)] cursor-pointer transition-colors">
+                      <div class="flex items-center space-x-2">
+                        <input type="checkbox" [checked]="isRelationActive('CALLS')" (change)="toggleRelation('CALLS')" class="rounded border-[var(--border-default)] text-indigo-600 focus:ring-0 cursor-pointer">
+                        <span class="w-2.5 h-2.5 rounded-full bg-amber-400"></span>
+                        <span class="font-medium text-[11px]">Method Calls</span>
+                      </div>
+                      <span class="text-[10px] text-amber-400/80 font-mono font-medium">CALLS</span>
+                    </label>
+
+                    <!-- Injections -->
+                    <label class="flex items-center justify-between p-1.5 rounded hover:bg-[var(--bg-surface)] cursor-pointer transition-colors">
+                      <div class="flex items-center space-x-2">
+                        <input type="checkbox" [checked]="isRelationActive('DEPENDS_ON')" (change)="toggleRelation('DEPENDS_ON')" class="rounded border-[var(--border-default)] text-indigo-600 focus:ring-0 cursor-pointer">
+                        <span class="w-2.5 h-2.5 rounded-full bg-orange-400"></span>
+                        <span class="font-medium text-[11px]">DI / Dependencies</span>
+                      </div>
+                      <span class="text-[10px] text-orange-400/80 font-mono font-medium">DEPENDS_ON</span>
+                    </label>
+
+                    <!-- Inheritance -->
+                    <label class="flex items-center justify-between p-1.5 rounded hover:bg-[var(--bg-surface)] cursor-pointer transition-colors">
+                      <div class="flex items-center space-x-2">
+                        <input type="checkbox" [checked]="isRelationActive('INHERITANCE')" (change)="toggleRelation('INHERITANCE')" class="rounded border-[var(--border-default)] text-indigo-600 focus:ring-0 cursor-pointer">
+                        <span class="w-2.5 h-2.5 rounded-full bg-emerald-400"></span>
+                        <span class="font-medium text-[11px]">Interfaces & Classes</span>
+                      </div>
+                      <span class="text-[10px] text-emerald-400/80 font-mono font-medium">IMPLEMENTS</span>
+                    </label>
+
+                    <!-- Tests -->
+                    <label class="flex items-center justify-between p-1.5 rounded hover:bg-[var(--bg-surface)] cursor-pointer transition-colors">
+                      <div class="flex items-center space-x-2">
+                        <input type="checkbox" [checked]="isRelationActive('TESTS')" (change)="toggleRelation('TESTS')" class="rounded border-[var(--border-default)] text-indigo-600 focus:ring-0 cursor-pointer">
+                        <span class="w-2.5 h-2.5 rounded-full bg-purple-400"></span>
+                        <span class="font-medium text-[11px]">Test Lines</span>
+                      </div>
+                      <span class="text-[10px] text-purple-400/80 font-mono font-medium">TESTS</span>
+                    </label>
+
+                    <!-- Imports -->
+                    <label class="flex items-center justify-between p-1.5 rounded hover:bg-[var(--bg-surface)] cursor-pointer transition-colors">
+                      <div class="flex items-center space-x-2">
+                        <input type="checkbox" [checked]="isRelationActive('IMPORTS')" (change)="toggleRelation('IMPORTS')" class="rounded border-[var(--border-default)] text-indigo-600 focus:ring-0 cursor-pointer">
+                        <span class="w-2.5 h-2.5 rounded-full bg-indigo-400"></span>
+                        <span class="font-medium text-[11px]">Module Imports</span>
+                      </div>
+                      <span class="text-[10px] text-indigo-400/80 font-mono font-medium">IMPORTS</span>
+                    </label>
+                  </div>
+
+                </div>
+              }
+            </div>
+
+            <!-- Search Node Input -->
+            <div class="relative ml-1">
+              <input 
+                type="text"
+                [(ngModel)]="filterQuery"
+                (ngModelChange)="onFilterNodes()"
+                placeholder="Find node..."
+                class="w-28 px-2 py-0.5 rounded bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-primary)] outline-none" />
+            </div>
+
+          } @else {
+
+            <!-- CONTROLS FOR API ROUTE MAP MODE -->
+            
+            <!-- Controller Selector -->
+            <div class="flex items-center space-x-1.5 border-r border-[var(--border-subtle)] pr-2">
+              <span class="text-[10px] text-purple-300 font-semibold uppercase tracking-wider">Controller:</span>
+              <select 
+                [(ngModel)]="selectedControllerName" 
+                (ngModelChange)="onControllerChange($event)"
+                class="bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded px-2 py-1 text-[var(--text-primary)] font-medium outline-none cursor-pointer text-xs max-w-[180px] truncate">
+                @for (ctrl of availableControllers(); track ctrl.name) {
+                  <option [value]="ctrl.name" class="bg-[var(--bg-surface)]">{{ ctrl.name }} ({{ ctrl.count }} calls)</option>
+                }
+                @if (availableControllers().length === 0) {
+                  <option value="" disabled class="bg-[var(--bg-surface)]">No Controllers Found</option>
+                }
+              </select>
+            </div>
+
+            <!-- Endpoint / Action Selector -->
+            <div class="flex items-center space-x-1.5 border-r border-[var(--border-subtle)] pr-2">
+              <span class="text-[10px] text-cyan-300 font-semibold uppercase tracking-wider">API Action:</span>
+              <select 
+                [(ngModel)]="selectedEndpointId" 
+                (ngModelChange)="onEndpointChange($event)"
+                class="bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded px-2 py-1 text-[var(--text-primary)] font-medium outline-none cursor-pointer text-xs max-w-[220px] truncate">
+                @for (ep of currentControllerEndpoints(); track ep.id) {
+                  <option [value]="ep.id" class="bg-[var(--bg-surface)]">
+                    [{{ ep.httpVerb }}] {{ ep.actionName }} ({{ ep.routeTemplate || '/' + ep.actionName }})
+                  </option>
+                }
+                @if (currentControllerEndpoints().length === 0) {
+                  <option value="" disabled class="bg-[var(--bg-surface)]">No Actions Available</option>
+                }
+              </select>
+            </div>
+
+            <!-- Route Stats Badge -->
+            @if (currentEndpoint(); as ep) {
+              <div class="flex items-center space-x-2 px-2 py-1 rounded bg-indigo-500/10 border border-indigo-500/30 text-indigo-300 text-[11px] font-mono">
+                <span class="px-1.5 py-0.2 rounded text-[10px] font-bold border" [ngClass]="getHttpVerbBadgeClass(ep.httpVerb)">{{ ep.httpVerb }}</span>
+                <span class="font-medium text-[var(--text-primary)]">{{ ep.routeTemplate }}</span>
+                <span class="text-[var(--border-subtle)]">|</span>
+                <span class="text-cyan-400 font-bold">{{ ep.downstreamCalls.length }} Calls</span>
+              </div>
+            }
+
+            <!-- Focus Route Button -->
             <button 
-              (click)="setInteractionMode('move')"
-              [class.bg-indigo-600]="graphInteractionMode() === 'move'"
-              [class.text-white]="graphInteractionMode() === 'move'"
-              [class.font-semibold]="graphInteractionMode() === 'move'"
-              [class.text-[var(--text-muted)]]="graphInteractionMode() !== 'move'"
-              class="flex items-center space-x-1 px-2 py-1 rounded text-[11px] transition-colors cursor-pointer"
-              title="Move Boxes Mode: Drag individual sections and boxes to reposition">
+              (click)="fitRoute()" 
+              class="flex items-center space-x-1 px-2 py-1 rounded bg-[var(--bg-canvas)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-subtle)] text-[11px] text-cyan-300 transition-colors cursor-pointer"
+              title="Center and fit API Route Map on screen">
               <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <polyline points="5 9 2 12 5 15"></polyline>
-                <polyline points="9 5 12 2 15 5"></polyline>
-                <polyline points="15 19 12 22 9 19"></polyline>
-                <polyline points="19 9 22 12 19 15"></polyline>
-                <line x1="2" y1="12" x2="22" y2="12"></line>
-                <line x1="12" y1="2" x2="12" y2="22"></line>
+                <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"></path>
               </svg>
-              <span>Move Boxes</span>
+              <span>Fit Route</span>
             </button>
-          </div>
 
-          <!-- Test Lines Toggle -->
-          <div class="border-r border-[var(--border-subtle)] pr-2">
-            <button 
-              (click)="toggleHideTestLines()"
-              [class.bg-purple-600/20]="!hideTestLines()"
-              [class.text-purple-300]="!hideTestLines()"
-              [class.border-purple-500/40]="!hideTestLines()"
-              [class.bg-[var(--bg-canvas)]]="hideTestLines()"
-              [class.text-[var(--text-muted)]]="hideTestLines()"
-              [class.border-[var(--border-subtle)]]="hideTestLines()"
-              class="flex items-center space-x-1.5 px-2 py-1 rounded border text-[11px] font-medium transition-colors cursor-pointer"
-              [title]="hideTestLines() ? 'Show test connections in graph' : 'Hide test connection lines to reduce clutter'">
-              <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M10 2v7.31"></path>
-                <path d="M14 2v7.31"></path>
-                <path d="M8.5 2h7"></path>
-                <path d="M14 9.3a6.5 6.5 0 1 1-4 0"></path>
-              </svg>
-              <span>{{ hideTestLines() ? 'Test Lines: Hidden' : 'Test Lines: Visible' }}</span>
-            </button>
-          </div>
+          }
 
-          <!-- Zoom Controls -->
+          <!-- Zoom Controls (Common) -->
           <button 
             (click)="zoomIn()" 
             title="Zoom In"
@@ -184,20 +368,10 @@ export interface HoveredEdgeInfo {
             </svg>
           </button>
 
-          <!-- Search Node Input -->
-          <div class="relative ml-1">
-            <input 
-              type="text"
-              [(ngModel)]="filterQuery"
-              (ngModelChange)="onFilterNodes()"
-              placeholder="Find node..."
-              class="w-28 px-2 py-0.5 rounded bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-primary)] outline-none" />
-          </div>
-
         </div>
 
-        <!-- Connection Focus Header Banner (when node(s) are selected) -->
-        @if (selectedNodeIds().length > 0) {
+        <!-- Connection Focus Header Banner (when node(s) are selected in dependency mode) -->
+        @if (graphViewMode() === 'dependency' && selectedNodeIds().length > 0) {
           <div 
             (mousedown)="$event.stopPropagation()"
             (pointerdown)="$event.stopPropagation()"
@@ -243,6 +417,123 @@ export interface HoveredEdgeInfo {
                 <line x1="6" y1="6" x2="18" y2="18"></line>
               </svg>
             </button>
+          </div>
+        }
+
+        <!-- API Route Call Sequence Breadcrumb Bar (in routemap mode) -->
+        @if (graphViewMode() === 'routemap' && currentEndpoint(); as ep) {
+          <div 
+            (mousedown)="$event.stopPropagation()"
+            (pointerdown)="$event.stopPropagation()"
+            (click)="$event.stopPropagation()"
+            class="absolute bottom-12 left-3 right-3 z-20 flex items-center space-x-2 bg-[var(--bg-surface-elevated)]/95 border border-indigo-500/40 p-2 rounded-xl backdrop-blur-md shadow-2xl overflow-x-auto max-w-[calc(100%-24px)]">
+            
+            <!-- Route Chain Label -->
+            <div class="flex items-center space-x-1.5 px-2 py-1 rounded bg-indigo-600/20 text-indigo-300 border border-indigo-500/30 font-semibold text-[11px] shrink-0">
+              <svg class="w-3.5 h-3.5 text-indigo-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="6" cy="19" r="3"></circle>
+                <path d="M9 19h8.5a4.5 4.5 0 0 0 0-9H5a3 3 0 0 1 0-6h14"></path>
+                <polyline points="16 1 19 4 16 7"></polyline>
+              </svg>
+              <span>API Route Flow:</span>
+            </div>
+
+            <!-- Controller Entrypoint Step -->
+            <button 
+              (click)="focusNodeOnCanvas(ep.controllerFilePath || ep.controllerName)"
+              class="flex items-center space-x-1.5 px-2.5 py-1 rounded-lg bg-purple-950/60 hover:bg-purple-900/60 border border-purple-500/40 text-purple-200 text-xs transition-colors cursor-pointer shrink-0"
+              title="API Entrypoint Controller Action">
+              <span class="px-1.5 py-0.2 rounded text-[9px] font-bold uppercase bg-purple-500/20 border border-purple-500/40 text-purple-300">Controller</span>
+              <span class="font-mono font-semibold">{{ ep.controllerName }}.{{ ep.actionName }}()</span>
+            </button>
+
+            <!-- Arrow -->
+            <span class="text-indigo-400 font-bold text-xs shrink-0">──►</span>
+
+            <!-- Downstream Steps -->
+            @for (step of ep.downstreamCalls; track step.targetTypeName + step.stepOrder; let idx = $index) {
+              <button 
+                (click)="selectRouteStep(step, idx)"
+                [class.ring-2]="activeRouteStepIndex() === idx"
+                [class.ring-cyan-400]="activeRouteStepIndex() === idx"
+                class="flex items-center space-x-1.5 px-2.5 py-1 rounded-lg bg-[var(--bg-canvas)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-subtle)] text-xs transition-all cursor-pointer shrink-0">
+                <span class="w-4 h-4 rounded-full bg-cyan-500/20 text-cyan-300 text-[10px] flex items-center justify-center font-mono font-bold">{{ idx + 1 }}</span>
+                <span class="px-1.5 py-0.2 rounded text-[9px] font-medium" [ngClass]="getRoleBadgeClass(step.stepRole)">{{ step.stepRole }}</span>
+                <span class="font-mono font-medium text-[var(--text-primary)]">{{ step.targetTypeName }}</span>
+                @if (step.memberName && step.memberName !== 'new' && step.memberName !== 'dependency') {
+                  <span class="font-mono text-cyan-400 font-bold text-[11px]">.{{ step.memberName }}()</span>
+                }
+              </button>
+
+              @if (idx < ep.downstreamCalls.length - 1) {
+                <span class="text-cyan-500/60 font-bold text-xs shrink-0">──►</span>
+              }
+            }
+
+            @if (ep.downstreamCalls.length === 0) {
+              <span class="text-xs text-[var(--text-muted)] italic px-2">Direct downstream method calls extracted automatically.</span>
+            }
+
+          </div>
+        }
+
+        <!-- Floating Route Step Detail Card (Where it is called) -->
+        @if (selectedRouteStep(); as step) {
+          <div 
+            (mousedown)="$event.stopPropagation()"
+            (pointerdown)="$event.stopPropagation()"
+            (click)="$event.stopPropagation()"
+            class="absolute top-16 right-3 z-30 w-96 rounded-xl bg-[var(--bg-surface-elevated)] border border-cyan-500/40 shadow-2xl backdrop-blur-md p-4 text-xs text-[var(--text-primary)] space-y-3 ring-1 ring-cyan-500/20 animate-in fade-in zoom-in-95 duration-150">
+            
+            <div class="flex items-center justify-between border-b border-[var(--border-subtle)] pb-2.5">
+              <div class="flex items-center space-x-2">
+                <span class="px-2 py-0.5 rounded text-[10px] font-bold tracking-wide uppercase border" [ngClass]="getRoleBadgeClass(step.stepRole)">
+                  {{ step.stepRole }}
+                </span>
+                <span class="font-mono font-bold text-cyan-300 text-xs">{{ step.targetTypeName }}</span>
+              </div>
+              <button 
+                (click)="selectedRouteStep.set(null); activeRouteStepIndex.set(-1)" 
+                class="p-1 rounded hover:bg-[var(--bg-surface-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer">
+                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <line x1="18" y1="6" x2="6" y2="18"></line>
+                  <line x1="6" y1="6" x2="18" y2="18"></line>
+                </svg>
+              </button>
+            </div>
+
+            <!-- Call Mechanism & Line Info -->
+            <div class="space-y-1">
+              <div class="flex items-center justify-between text-[10px] text-[var(--text-muted)]">
+                <span class="font-semibold uppercase tracking-wider">Where Called in Action</span>
+                @if (step.lineNumber) {
+                  <span class="font-mono text-cyan-400 font-bold bg-cyan-500/10 px-1.5 py-0.2 rounded border border-cyan-500/20">Line {{ step.lineNumber }}</span>
+                }
+              </div>
+              <p class="text-[11px] text-[var(--text-secondary)] bg-[var(--bg-surface)] p-2 rounded border border-[var(--border-subtle)]">
+                {{ step.reason }}
+              </p>
+            </div>
+
+            <!-- Connected Code Snippet -->
+            <div class="space-y-1">
+              <span class="text-[10px] font-semibold text-[var(--text-muted)] uppercase tracking-wider">Invoked Code Statement</span>
+              @if (step.codeSnippet) {
+                <pre class="font-mono text-[11px] p-2 rounded bg-black/60 border border-[var(--border-subtle)] text-emerald-300 overflow-x-auto whitespace-pre-wrap select-all font-medium leading-tight"><code>{{ step.codeSnippet }}</code></pre>
+              }
+            </div>
+
+            <!-- Inspect in Diff Action Button -->
+            <button 
+              (click)="inspectRouteStepInDiff(step)"
+              class="w-full py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white font-semibold text-xs flex items-center justify-center space-x-1.5 transition-colors shadow-md cursor-pointer">
+              <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                <polyline points="14 2 14 8 20 8"></polyline>
+              </svg>
+              <span>Inspect Line {{ step.lineNumber ? step.lineNumber : '' }} in Diff Viewer</span>
+            </button>
+
           </div>
         }
 
@@ -359,36 +650,51 @@ export interface HoveredEdgeInfo {
           (pointerdown)="$event.stopPropagation()"
           (click)="$event.stopPropagation()"
           class="absolute bottom-3 left-3 z-10 flex flex-wrap items-center gap-3 bg-[var(--bg-surface-elevated)]/95 border border-[var(--border-default)] px-3 py-1.5 rounded-md text-[10px] text-[var(--text-secondary)] backdrop-blur-md shadow-lg">
-          <div class="flex items-center space-x-1.5">
-            <span class="w-2.5 h-2.5 rounded-sm bg-emerald-500"></span>
-            <span>Added</span>
-          </div>
-          <div class="flex items-center space-x-1.5">
-            <span class="w-2.5 h-2.5 rounded-sm bg-amber-500"></span>
-            <span>Modified</span>
-          </div>
-          <div class="flex items-center space-x-1.5">
-            <span class="w-2.5 h-2.5 rounded-sm bg-rose-500"></span>
-            <span>Deleted</span>
-          </div>
-          <div class="flex items-center space-x-1.5">
-            <span class="w-2.5 h-2.5 rounded-sm bg-purple-500"></span>
-            <span>Test</span>
-          </div>
-          <span class="text-[var(--border-default)]">|</span>
-          <div class="flex items-center space-x-1.5 font-medium text-cyan-400">
-            <span class="w-2.5 h-0.5 bg-cyan-400"></span>
-            <span>Outgoing (Cyan)</span>
-          </div>
-          <div class="flex items-center space-x-1.5 font-medium text-purple-400">
-            <span class="w-2.5 h-0.5 bg-purple-400"></span>
-            <span>Incoming (Purple)</span>
-          </div>
-          <span class="text-[var(--border-default)]">|</span>
-          <div class="flex items-center space-x-1 text-indigo-400 font-mono text-[9px]">
-            <kbd class="px-1 py-0.2 rounded bg-[var(--bg-canvas)] border border-[var(--border-subtle)]">Ctrl</kbd>
-            <span>+ Click to multi-select</span>
-          </div>
+          @if (graphViewMode() === 'dependency') {
+            <div class="flex items-center space-x-1.5">
+              <span class="w-2.5 h-2.5 rounded-sm bg-emerald-500"></span>
+              <span>Added</span>
+            </div>
+            <div class="flex items-center space-x-1.5">
+              <span class="w-2.5 h-2.5 rounded-sm bg-amber-500"></span>
+              <span>Modified</span>
+            </div>
+            <div class="flex items-center space-x-1.5">
+              <span class="w-2.5 h-2.5 rounded-sm bg-rose-500"></span>
+              <span>Deleted</span>
+            </div>
+            <div class="flex items-center space-x-1.5">
+              <span class="w-2.5 h-2.5 rounded-sm bg-purple-500"></span>
+              <span>Test</span>
+            </div>
+            <span class="text-[var(--border-default)]">|</span>
+            <div class="flex items-center space-x-1.5 font-medium text-cyan-400">
+              <span class="w-2.5 h-0.5 bg-cyan-400"></span>
+              <span>Outgoing (Cyan)</span>
+            </div>
+            <div class="flex items-center space-x-1.5 font-medium text-purple-400">
+              <span class="w-2.5 h-0.5 bg-purple-400"></span>
+              <span>Incoming (Purple)</span>
+            </div>
+            <span class="text-[var(--border-default)]">|</span>
+            <div class="flex items-center space-x-1 text-indigo-400 font-mono text-[9px]">
+              <kbd class="px-1 py-0.2 rounded bg-[var(--bg-canvas)] border border-[var(--border-subtle)]">Ctrl</kbd>
+              <span>+ Click to multi-select</span>
+            </div>
+          } @else {
+            <div class="flex items-center space-x-1.5 font-medium text-purple-400">
+              <span class="w-2.5 h-2.5 rounded-full bg-purple-500"></span>
+              <span>API Controller Entry</span>
+            </div>
+            <div class="flex items-center space-x-1.5 font-medium text-cyan-400">
+              <span class="w-2.5 h-2.5 rounded-full bg-cyan-400"></span>
+              <span>Downstream Service / Repo</span>
+            </div>
+            <div class="flex items-center space-x-1.5 font-medium text-cyan-300">
+              <span class="w-3 h-0.5 bg-cyan-400"></span>
+              <span>Invocation Path</span>
+            </div>
+          }
         </div>
 
       </div>
@@ -398,93 +704,86 @@ export interface HoveredEdgeInfo {
         <div class="w-80 h-full border-l border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 flex flex-col justify-between shrink-0 overflow-y-auto">
           
           <div class="space-y-4">
-            <!-- Header -->
-            <div class="flex items-start justify-between pb-3 border-b border-[var(--border-subtle)]">
-              <div class="truncate pr-2">
-                <div class="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-1">
-                  {{ node.nodeType }}
-                </div>
-                <h3 class="font-bold text-sm text-[var(--text-primary)] truncate font-mono">
-                  {{ node.label }}
-                </h3>
+            <!-- Node Header -->
+            <div class="border-b border-[var(--border-subtle)] pb-3">
+              <div class="flex items-center space-x-2">
+                <span class="px-2 py-0.5 rounded text-[10px] font-bold tracking-wide uppercase"
+                  [ngClass]="{
+                    'bg-emerald-500/20 text-emerald-400': node.changeStatus === 'Added',
+                    'bg-amber-500/20 text-amber-400': node.changeStatus === 'Modified',
+                    'bg-rose-500/20 text-rose-400': node.changeStatus === 'Deleted',
+                    'bg-purple-500/20 text-purple-400': node.isTest,
+                    'bg-slate-500/20 text-slate-400': !node.isTest && node.changeStatus === 'Unchanged'
+                  }">
+                  {{ node.isTest ? 'TEST' : node.changeStatus }}
+                </span>
+                <span class="text-xs text-[var(--text-muted)] font-mono">{{ node.nodeType }}</span>
               </div>
-
-              <button 
-                (click)="deselectAll()"
-                class="p-1 rounded hover:bg-[var(--bg-surface-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer">
-                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <line x1="18" y1="6" x2="6" y2="18"></line>
-                  <line x1="6" y1="6" x2="18" y2="18"></line>
-                </svg>
-              </button>
+              <h3 class="font-bold text-sm text-[var(--text-primary)] mt-1.5 break-all font-mono">{{ node.label }}</h3>
+              @if (node.filePath) {
+                <p class="text-xs text-[var(--text-secondary)] mt-0.5 break-all font-mono">{{ node.filePath }}</p>
+              }
             </div>
 
-            <!-- Path & Change Status -->
-            <div class="space-y-2 text-xs">
-              @if (node.filePath) {
-                <div>
-                  <div class="text-[10px] text-[var(--text-muted)] mb-0.5">File Path</div>
-                  <div class="font-mono text-[11px] text-[var(--text-secondary)] break-all bg-[var(--bg-canvas)] p-2 rounded border border-[var(--border-subtle)]">
-                    {{ node.filePath }}
-                  </div>
-                </div>
-              }
-
-              <!-- Status & Churn -->
-              <div class="grid grid-cols-2 gap-2 pt-1">
-                <div class="bg-[var(--bg-canvas)] p-2 rounded border border-[var(--border-subtle)]">
-                  <div class="text-[10px] text-[var(--text-muted)]">Status</div>
-                  <div class="font-semibold text-[11px]" 
-                    [class.text-emerald-400]="node.changeStatus === 'Added'"
-                    [class.text-amber-400]="node.changeStatus === 'Modified'"
-                    [class.text-rose-400]="node.changeStatus === 'Deleted'">
-                    {{ node.changeStatus }}
-                  </div>
-                </div>
-
-                <div class="bg-[var(--bg-canvas)] p-2 rounded border border-[var(--border-subtle)]">
-                  <div class="text-[10px] text-[var(--text-muted)]">Lines +/-</div>
-                  <div class="font-mono font-semibold text-[11px]">
-                    <span class="text-emerald-400">+{{ node.linesAdded }}</span>
-                    <span class="text-rose-400 ml-1">-{{ node.linesDeleted }}</span>
-                  </div>
-                </div>
+            <!-- Degree Metrics -->
+            <div class="grid grid-cols-2 gap-2">
+              <div class="p-2.5 rounded bg-[var(--bg-canvas)] border border-[var(--border-subtle)]">
+                <span class="text-[10px] text-[var(--text-muted)] font-medium uppercase tracking-wider block">Incoming</span>
+                <span class="text-base font-bold text-[var(--text-primary)] font-mono">{{ node.inDegree }}</span>
               </div>
-
-              <!-- Degree Metrics -->
-              <div class="grid grid-cols-2 gap-2">
-                <div class="bg-[var(--bg-canvas)] p-2 rounded border border-purple-500/20">
-                  <div class="text-[10px] text-purple-400 font-medium">Incoming (Dependents)</div>
-                  <div class="font-bold text-sm text-[var(--text-primary)]">{{ node.inDegree }}</div>
-                </div>
-                <div class="bg-[var(--bg-canvas)] p-2 rounded border border-cyan-500/20">
-                  <div class="text-[10px] text-cyan-400 font-medium">Outgoing (Dependencies)</div>
-                  <div class="font-bold text-sm text-[var(--text-primary)]">{{ node.outDegree }}</div>
-                </div>
+              <div class="p-2.5 rounded bg-[var(--bg-canvas)] border border-[var(--border-subtle)]">
+                <span class="text-[10px] text-[var(--text-muted)] font-medium uppercase tracking-wider block">Outgoing</span>
+                <span class="text-base font-bold text-[var(--text-primary)] font-mono">{{ node.outDegree }}</span>
               </div>
+            </div>
 
-              <!-- Related Test info -->
-              @if (node.isTest) {
-                <div class="p-2.5 rounded-lg bg-purple-500/10 border border-purple-500/20 text-purple-300 text-[11px]">
-                  Validates implementation code as an automated test fixture.
+            <!-- Connected Edge Details -->
+            @if (selectedEdge(); as edge) {
+              <div class="p-3 rounded-lg bg-[var(--bg-surface-elevated)] border border-[var(--border-default)] space-y-2">
+                <div class="flex items-center justify-between">
+                  <span class="text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded border"
+                    [ngClass]="getRelationshipBadgeClass(edge.relationshipType)">
+                    {{ edge.relationshipType }}
+                  </span>
+                  <span class="text-[10px] text-emerald-400 font-medium">100% Deterministic</span>
                 </div>
-              }
+                <div class="font-mono text-xs text-[var(--text-secondary)]">
+                  <span>{{ edge.sourceLabel }}</span>
+                  <span class="text-indigo-400 mx-1">→</span>
+                  <span>{{ edge.targetLabel }}</span>
+                </div>
+                @if (edge.evidence?.reason) {
+                  <p class="text-[11px] text-[var(--text-secondary)]">{{ edge.evidence?.reason }}</p>
+                }
+                @if (edge.evidence?.codeSnippet) {
+                  <pre class="font-mono text-[10px] p-2 rounded bg-black/40 text-emerald-300 overflow-x-auto whitespace-pre-wrap"><code>{{ edge.evidence?.codeSnippet }}</code></pre>
+                }
+              </div>
+            }
+
+            <!-- Node Quick Actions -->
+            <div class="pt-2">
+              <button 
+                (click)="openDiffForNode(node)"
+                class="w-full py-2 px-3 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-medium text-xs flex items-center justify-center space-x-1.5 transition-colors cursor-pointer shadow-sm">
+                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                  <polyline points="14 2 14 8 20 8"></polyline>
+                  <line x1="16" y1="13" x2="8" y2="13"></line>
+                  <line x1="16" y1="17" x2="8" y2="17"></line>
+                  <polyline points="10 9 9 9 8 9"></polyline>
+                </svg>
+                <span>View File Diff</span>
+              </button>
             </div>
 
           </div>
 
-          <!-- Bottom Action: Open Diff in Explorer -->
-          @if (node.filePath) {
-            <button 
-              (click)="openDiffForNode(node)"
-              class="w-full mt-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium text-xs flex items-center justify-center space-x-1.5 transition-colors shadow-sm cursor-pointer">
-              <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
-                <polyline points="14 2 14 8 20 8"></polyline>
-              </svg>
-              <span>Inspect Diff in Explorer</span>
-            </button>
-          }
+          <button 
+            (click)="state.selectNode(null); selectedNodeIds.set([])" 
+            class="w-full py-1.5 border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)] rounded text-xs transition-colors cursor-pointer">
+            Close Details
+          </button>
 
         </div>
       }
@@ -493,26 +792,20 @@ export interface HoveredEdgeInfo {
   `
 })
 export class GraphComponent implements OnInit, OnDestroy {
-  @ViewChild('cyContainer', { static: true }) cyContainer!: ElementRef;
+  @ViewChild('cyContainer', { static: true }) cyContainer!: ElementRef<HTMLDivElement>;
 
-  private cy?: Core;
-  public currentLayout = 'dagre';
+  private cy: Core | null = null;
+  public currentLayout: 'dagre' | 'fcose' | 'concentric' = 'dagre';
   public filterQuery = '';
+
+  // View Mode: 'dependency' (default) vs 'routemap' (API Route Map mode)
+  public graphViewMode = signal<'dependency' | 'routemap'>('dependency');
 
   // Interaction Mode: 'pan' (moves entire canvas) vs 'move' (moves individual boxes)
   public graphInteractionMode = signal<'pan' | 'move'>('pan');
 
   // Graph Scope: 'branch' (default, only branch-modified/added files) vs 'full' (with base files)
   public graphScope = signal<'branch' | 'full'>('branch');
-
-  public setGraphScope(scope: 'branch' | 'full'): void {
-    if (this.graphScope() === scope) return;
-    this.graphScope.set(scope);
-    this.renderGraph();
-  }
-
-  // Test lines visibility toggle
-  public hideTestLines = signal<boolean>(false);
 
   // Multi-Selection State
   public selectedNodeIds = signal<string[]>([]);
@@ -529,12 +822,54 @@ export class GraphComponent implements OnInit, OnDestroy {
   public tooltipPos = signal<{ x: number; y: number }>({ x: 0, y: 0 });
   public selectedEdge = signal<HoveredEdgeInfo | null>(null);
 
+  // Relationship Filter State (All active by default)
+  public isRelationsMenuOpen = signal<boolean>(false);
+  public activeRelationKeys = signal<Set<string>>(
+    new Set(['CALLS', 'DEPENDS_ON', 'INHERITANCE', 'TESTS', 'IMPORTS'])
+  );
+
+  // API Route Map Signals & Computed State
+  public selectedControllerName = signal<string>('');
+  public selectedEndpointId = signal<string>('');
+  public selectedRouteStep = signal<ApiCallStep | null>(null);
+  public activeRouteStepIndex = signal<number>(-1);
+
+  public availableEndpoints = computed(() => this.state.currentComparison()?.endpoints || []);
+
+  public availableControllers = computed(() => {
+    const eps = this.availableEndpoints();
+    const map = new Map<string, { name: string; filePath: string; count: number }>();
+    for (const ep of eps) {
+      const existing = map.get(ep.controllerName);
+      if (existing) {
+        existing.count++;
+      } else {
+        map.set(ep.controllerName, { name: ep.controllerName, filePath: ep.controllerFilePath, count: 1 });
+      }
+    }
+    return Array.from(map.values());
+  });
+
+  public currentControllerEndpoints = computed(() => {
+    const ctrl = this.selectedControllerName();
+    return this.availableEndpoints().filter(e => e.controllerName === ctrl);
+  });
+
+  public currentEndpoint = computed(() => {
+    const id = this.selectedEndpointId();
+    return this.availableEndpoints().find(e => e.id === id) || null;
+  });
+
   constructor(public state: StateService) {
     // Re-render graph whenever currentComparison updates
     effect(() => {
       const comp = this.state.currentComparison();
       if (comp && this.cy) {
-        this.renderGraph();
+        if (this.graphViewMode() === 'routemap') {
+          this.initRouteMap();
+        } else {
+          this.renderGraph();
+        }
       }
     });
 
@@ -557,6 +892,258 @@ export class GraphComponent implements OnInit, OnDestroy {
 
   ngOnDestroy(): void {
     this.cy?.destroy();
+  }
+
+  // --- View Mode & API Route Map Methods ---
+  public setViewMode(mode: 'dependency' | 'routemap'): void {
+    if (this.graphViewMode() === mode) return;
+    this.graphViewMode.set(mode);
+    this.deselectAll();
+    this.selectedRouteStep.set(null);
+    this.activeRouteStepIndex.set(-1);
+
+    if (mode === 'routemap') {
+      this.initRouteMap();
+    } else {
+      this.clearRouteMap();
+      this.renderGraph();
+    }
+  }
+
+  public initRouteMap(): void {
+    const ctrls = this.availableControllers();
+    if (ctrls.length > 0) {
+      if (!this.selectedControllerName() || !ctrls.some(c => c.name === this.selectedControllerName())) {
+        this.onControllerChange(ctrls[0].name);
+      } else {
+        const eps = this.currentControllerEndpoints();
+        if (eps.length > 0) {
+          this.onEndpointChange(eps[0].id);
+        }
+      }
+    } else {
+      // If no endpoints detected, ensure graph is still rendered in full
+      this.renderGraph();
+    }
+  }
+
+  public onControllerChange(controllerName: string): void {
+    this.selectedControllerName.set(controllerName);
+    const eps = this.availableEndpoints().filter(e => e.controllerName === controllerName);
+    if (eps.length > 0) {
+      this.onEndpointChange(eps[0].id);
+    } else {
+      this.selectedEndpointId.set('');
+      this.clearRouteMap();
+    }
+  }
+
+  public onEndpointChange(endpointId: string): void {
+    this.selectedEndpointId.set(endpointId);
+    this.selectedRouteStep.set(null);
+    this.activeRouteStepIndex.set(-1);
+    const ep = this.availableEndpoints().find(e => e.id === endpointId);
+    if (ep) {
+      this.renderRouteMap(ep);
+    } else {
+      this.clearRouteMap();
+    }
+  }
+
+  public renderRouteMap(ep: ApiEndpointInfo): void {
+    if (!this.cy) return;
+    this.clearHighlight();
+
+    // 1. Find controller node on Cytoscape
+    const ctrlNode = this.cy.getElementById(ep.controllerFilePath).length > 0
+      ? this.cy.getElementById(ep.controllerFilePath)
+      : this.cy.nodes().filter((n: any) => n.data('label') === ep.controllerName || n.data('label')?.includes(ep.controllerName));
+
+    const routeNodes = this.cy.collection();
+    const routeEdges = this.cy.collection();
+
+    if (ctrlNode && ctrlNode.length > 0) {
+      ctrlNode.addClass('node-route-origin');
+      routeNodes.merge(ctrlNode);
+    }
+
+    // 2. Add and connect downstream steps
+    for (const call of ep.downstreamCalls) {
+      let stepNode: any = null;
+      if (call.targetFilePath) {
+        stepNode = this.cy.getElementById(call.targetFilePath);
+      }
+      if (!stepNode || stepNode.length === 0) {
+        stepNode = this.cy.nodes().filter((n: any) => 
+          n.data('label') === call.targetTypeName || 
+          n.data('label')?.includes(call.targetTypeName)
+        );
+      }
+
+      if (stepNode && stepNode.length > 0) {
+        stepNode.addClass('node-route-step');
+        routeNodes.merge(stepNode);
+
+        // Find connecting edges in cytoscape between any already gathered route node and this stepNode
+        const connecting = this.cy.edges().filter((e: any) => 
+          (routeNodes.contains(e.source()) && e.target().id() === stepNode.id()) ||
+          (e.source().id() === stepNode.id() && routeNodes.contains(e.target()))
+        );
+        connecting.addClass('edge-route-active');
+        routeEdges.merge(connecting);
+      }
+    }
+
+    // 3. Follow direct downstream CALLS & DEPENDS_ON edges from controller if any
+    if (ctrlNode && ctrlNode.length > 0) {
+      const directOut = ctrlNode.outgoers('edge[relation != "TESTS"]');
+      directOut.addClass('edge-route-active');
+      routeEdges.merge(directOut);
+      const outTargets = directOut.targets().not('[nodeType = "Folder"]');
+      outTargets.addClass('node-route-step');
+      routeNodes.merge(outTargets);
+    }
+
+    // 4. Dim all other non-route elements
+    const activeWithAncestors = routeNodes.add(routeNodes.ancestors()).add(routeEdges);
+    this.cy.elements().not(activeWithAncestors).addClass('dimmed');
+
+    // 5. Fit the route nicely
+    this.fitRoute();
+  }
+
+  public fitRoute(): void {
+    if (!this.cy) return;
+    const activeRouteEles = this.cy.elements('.node-route-origin, .node-route-step, .edge-route-active');
+    if (activeRouteEles.length > 0) {
+      this.cy.animate({
+        fit: { eles: activeRouteEles, padding: 80 },
+        duration: 400
+      });
+    } else {
+      this.fitGraph();
+    }
+  }
+
+  public clearRouteMap(): void {
+    if (!this.cy) return;
+    this.cy.elements().removeClass('node-route-origin node-route-step edge-route-active dimmed highlighted');
+  }
+
+  public selectRouteStep(step: ApiCallStep, index: number): void {
+    this.activeRouteStepIndex.set(index);
+    this.selectedRouteStep.set(step);
+
+    // Center and zoom corresponding node
+    if (step.targetFilePath) {
+      this.focusNodeOnCanvas(step.targetFilePath);
+    } else if (step.targetTypeName) {
+      this.focusNodeOnCanvas(step.targetTypeName);
+    }
+  }
+
+  public inspectRouteStepInDiff(step: ApiCallStep): void {
+    const ep = this.currentEndpoint();
+    const sourceFilePath = ep?.controllerFilePath;
+    if (sourceFilePath) {
+      const file = this.state.currentComparison()?.changedFiles.find(f => f.path === sourceFilePath);
+      if (file) {
+        this.state.navigateToDiffLine(file, step.lineNumber || null);
+        return;
+      }
+    }
+
+    // Fallback to target file if controller file not in changed files
+    if (step.targetFilePath) {
+      const targetFile = this.state.currentComparison()?.changedFiles.find(f => f.path === step.targetFilePath);
+      if (targetFile) {
+        this.state.navigateToDiffLine(targetFile, 1);
+      }
+    }
+  }
+
+  public focusNodeOnCanvas(nodeIdOrPath: string): void {
+    if (!this.cy || !nodeIdOrPath) return;
+    let target = this.cy.getElementById(nodeIdOrPath);
+    if (!target || target.length === 0) {
+      target = this.cy.nodes().filter((n: any) => 
+        n.data('id') === nodeIdOrPath || 
+        n.data('filePath') === nodeIdOrPath ||
+        n.data('label') === nodeIdOrPath ||
+        n.data('label')?.includes(nodeIdOrPath)
+      );
+    }
+    if (target && target.length > 0) {
+      this.cy.animate({
+        center: { eles: target },
+        zoom: 1.5,
+        duration: 350
+      });
+    }
+  }
+
+  // --- Relationship Filter Methods ---
+  public toggleRelationsMenu(): void {
+    this.isRelationsMenuOpen.set(!this.isRelationsMenuOpen());
+  }
+
+  public isRelationActive(key: string): boolean {
+    return this.activeRelationKeys().has(key);
+  }
+
+  public toggleRelation(key: string): void {
+    const next = new Set(this.activeRelationKeys());
+    if (next.has(key)) {
+      next.delete(key);
+    } else {
+      next.add(key);
+    }
+    this.activeRelationKeys.set(next);
+    this.applyRelationFilters();
+  }
+
+  public selectAllRelations(): void {
+    this.activeRelationKeys.set(new Set(['CALLS', 'DEPENDS_ON', 'INHERITANCE', 'TESTS', 'IMPORTS']));
+    this.applyRelationFilters();
+  }
+
+  public deselectAllRelations(): void {
+    this.activeRelationKeys.set(new Set());
+    this.applyRelationFilters();
+  }
+
+  public applyRelationFilters(): void {
+    if (!this.cy) return;
+    const activeKeys = this.activeRelationKeys();
+
+    this.cy.batch(() => {
+      this.cy?.edges().forEach((edge: any) => {
+        const rel = edge.data('relation');
+        let visible = false;
+        if (rel === 'CALLS' && activeKeys.has('CALLS')) visible = true;
+        else if (rel === 'DEPENDS_ON' && activeKeys.has('DEPENDS_ON')) visible = true;
+        else if ((rel === 'IMPLEMENTS' || rel === 'INHERITS') && activeKeys.has('INHERITANCE')) visible = true;
+        else if (rel === 'TESTS' && activeKeys.has('TESTS')) visible = true;
+        else if (rel === 'IMPORTS' && activeKeys.has('IMPORTS')) visible = true;
+        else if (!['CALLS', 'DEPENDS_ON', 'IMPLEMENTS', 'INHERITS', 'TESTS', 'IMPORTS'].includes(rel)) visible = true;
+
+        if (visible) {
+          edge.removeClass('relation-hidden');
+        } else {
+          edge.addClass('relation-hidden');
+        }
+      });
+    });
+
+    if (this.selectedNodeIds().length > 0) {
+      this.highlightMultiNeighborhood(this.selectedNodeIds());
+    }
+  }
+
+  public setGraphScope(scope: 'branch' | 'full'): void {
+    if (this.graphScope() === scope) return;
+    this.graphScope.set(scope);
+    this.renderGraph();
   }
 
   private initCytoscape(): void {
@@ -645,7 +1232,7 @@ export class GraphComponent implements OnInit, OnDestroy {
             'color': '#faf5ff'
           }
         },
-        // Node Selected Focus (Glowing white/indigo border)
+        // Node Selected Focus (Glowing white border)
         {
           selector: 'node.node-selected-focus',
           style: {
@@ -690,6 +1277,30 @@ export class GraphComponent implements OnInit, OnDestroy {
             'border-color': '#818cf8',
             'border-width': 2.5,
             'opacity': 1.0
+          }
+        },
+        // ROUTE MAP: Origin Controller Node (Purple glow)
+        {
+          selector: 'node.node-route-origin',
+          style: {
+            'border-color': '#c084fc',
+            'border-width': 3.5,
+            'background-color': '#3b0764',
+            'color': '#ffffff',
+            'opacity': 1.0,
+            'z-index': 9999
+          }
+        },
+        // ROUTE MAP: Step Node (Cyan glow)
+        {
+          selector: 'node.node-route-step',
+          style: {
+            'border-color': '#22d3ee',
+            'border-width': 3.0,
+            'background-color': '#083344',
+            'color': '#ecfeff',
+            'opacity': 1.0,
+            'z-index': 9998
           }
         },
         // Base Edges (Solid 2.5px width)
@@ -743,14 +1354,26 @@ export class GraphComponent implements OnInit, OnDestroy {
             'opacity': 0.95
           }
         },
-        // Hidden Test Edge class
+        // Hidden Relation Edge class
         {
-          selector: 'edge.test-hidden',
+          selector: 'edge.relation-hidden, edge.test-hidden',
           style: {
             'display': 'none'
           }
         },
-        // OUTGOING Edge Highlight (Vibrant Cyan #06b6d4)
+        // ROUTE MAP: Active Route Edge (Vibrant Cyan Flow)
+        {
+          selector: 'edge.edge-route-active',
+          style: {
+            'line-color': '#06b6d4',
+            'target-arrow-color': '#06b6d4',
+            'width': 3.5,
+            'opacity': 1.0,
+            'arrow-scale': 1.35,
+            'z-index': 9999
+          }
+        },
+        // OUTGOING Edge Highlight (Cyan #06b6d4)
         {
           selector: 'edge.edge-outgoing',
           style: {
@@ -762,7 +1385,7 @@ export class GraphComponent implements OnInit, OnDestroy {
             'z-index': 9999
           }
         },
-        // INCOMING Edge Highlight (Vibrant Purple #a855f7)
+        // INCOMING Edge Highlight (Purple #a855f7)
         {
           selector: 'edge.edge-incoming',
           style: {
@@ -831,9 +1454,26 @@ export class GraphComponent implements OnInit, OnDestroy {
       ]
     });
 
-    // Node Selection Handler (Supports Sections & Ctrl + Click Multi-Select!)
+    // Node Selection Handler (Supports Sections & Ctrl + Click Multi-Select)
     this.cy.on('tap', 'node', (evt: EventObject) => {
       const node = evt.target;
+
+      // In Route Map Mode, tapping a node selects that step in the route if available
+      if (this.graphViewMode() === 'routemap') {
+        const ep = this.currentEndpoint();
+        if (ep) {
+          const stepIdx = ep.downstreamCalls.findIndex(s => 
+            s.targetTypeName === node.data('label') || 
+            s.targetFilePath === node.id() ||
+            node.data('label')?.includes(s.targetTypeName)
+          );
+          if (stepIdx >= 0) {
+            this.selectRouteStep(ep.downstreamCalls[stepIdx], stepIdx);
+            return;
+          }
+        }
+      }
+
       const isCtrl = evt.originalEvent?.ctrlKey || evt.originalEvent?.metaKey || evt.originalEvent?.shiftKey;
 
       // If a section (parent/compound node) is clicked, gather all descendant box nodes inside it
@@ -890,10 +1530,19 @@ export class GraphComponent implements OnInit, OnDestroy {
       this.handleEdgeTap(edge, evt);
     });
 
-    // Canvas Background Click -> Deselect All
+    // Canvas Background Click -> Deselect All / Close Menu
     this.cy.on('tap', (evt: EventObject) => {
       if (evt.target === this.cy) {
-        this.deselectAll();
+        this.isRelationsMenuOpen.set(false);
+        if (this.graphViewMode() === 'dependency') {
+          this.deselectAll();
+        } else {
+          this.selectedRouteStep.set(null);
+          this.activeRouteStepIndex.set(-1);
+          if (this.currentEndpoint()) {
+            this.renderRouteMap(this.currentEndpoint()!);
+          }
+        }
       }
     });
 
@@ -919,22 +1568,6 @@ export class GraphComponent implements OnInit, OnDestroy {
     }
   }
 
-  public toggleHideTestLines(): void {
-    const next = !this.hideTestLines();
-    this.hideTestLines.set(next);
-    if (!this.cy) return;
-
-    if (next) {
-      this.cy.edges('[relation = "TESTS"]').addClass('test-hidden');
-    } else {
-      this.cy.edges('[relation = "TESTS"]').removeClass('test-hidden');
-    }
-
-    if (this.selectedNodeIds().length > 0) {
-      this.highlightMultiNeighborhood(this.selectedNodeIds());
-    }
-  }
-
   public getSelectedNodeLabel(): string {
     const ids = this.selectedNodeIds();
     if (ids.length === 0) return '';
@@ -951,6 +1584,7 @@ export class GraphComponent implements OnInit, OnDestroy {
       this.hoverTimeout = null;
     }
     this.isCardPinned.set(false);
+    this.isRelationsMenuOpen.set(false);
     this.selectedNodeIds.set([]);
     this.clearHighlight();
     this.state.selectNode(null);
@@ -1063,10 +1697,8 @@ export class GraphComponent implements OnInit, OnDestroy {
 
     this.cy.add(elements);
 
-    // Apply test lines visibility
-    if (this.hideTestLines()) {
-      this.cy.edges('[relation = "TESTS"]').addClass('test-hidden');
-    }
+    // Apply relation visibility filters
+    this.applyRelationFilters();
 
     // Apply interaction mode (pan vs move)
     this.setInteractionMode(this.graphInteractionMode());
@@ -1077,6 +1709,7 @@ export class GraphComponent implements OnInit, OnDestroy {
   private handleEdgeHover(edge: any, evt: EventObject): void {
     if (this.isCardPinned()) return;
     if (this.selectedNodeIds().length > 0) return;
+    if (this.graphViewMode() === 'routemap') return;
 
     if (this.hoverTimeout) {
       clearTimeout(this.hoverTimeout);
@@ -1301,12 +1934,9 @@ export class GraphComponent implements OnInit, OnDestroy {
     // Filter folder nodes
     const fileFocusNodes = focusNodes.filter('[nodeType != "Folder"]');
 
-    // 1. Separate Outgoing and Incoming across ALL selected nodes
-    const allOutgoers = fileFocusNodes.outgoers('edge');
-    const allIncomers = fileFocusNodes.incomers('edge');
-
-    const activeOut = this.hideTestLines() ? allOutgoers.filter('[relation != "TESTS"]') : allOutgoers;
-    const activeIn = this.hideTestLines() ? allIncomers.filter('[relation != "TESTS"]') : allIncomers;
+    // 1. Separate Outgoing and Incoming across ALL selected nodes, ignoring relation-hidden edges!
+    const activeOut = fileFocusNodes.outgoers('edge:not(.relation-hidden)');
+    const activeIn = fileFocusNodes.incomers('edge:not(.relation-hidden)');
 
     // Internal edges: between selected nodes
     const internalEdges = activeOut.intersect(activeIn);
@@ -1363,7 +1993,7 @@ export class GraphComponent implements OnInit, OnDestroy {
   public clearHighlight(): void {
     if (!this.cy) return;
     this.cy.elements().removeClass(
-      'highlighted dimmed edge-hovered connected-hover edge-incoming edge-outgoing edge-internal node-incoming-source node-outgoing-target node-selected-focus'
+      'highlighted dimmed edge-hovered connected-hover edge-incoming edge-outgoing edge-internal node-incoming-source node-outgoing-target node-selected-focus node-route-origin node-route-step edge-route-active'
     );
     this.incomingCount.set(0);
     this.outgoingCount.set(0);
@@ -1406,6 +2036,43 @@ export class GraphComponent implements OnInit, OnDestroy {
         return 'bg-purple-500/15 text-purple-400 border-purple-500/30';
       default:
         return 'bg-slate-500/15 text-slate-300 border-slate-500/30';
+    }
+  }
+
+  public getHttpVerbBadgeClass(verb: string): string {
+    switch (verb?.toUpperCase()) {
+      case 'GET':
+        return 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40';
+      case 'POST':
+        return 'bg-indigo-500/20 text-indigo-300 border-indigo-500/40';
+      case 'PUT':
+        return 'bg-amber-500/20 text-amber-300 border-amber-500/40';
+      case 'DELETE':
+        return 'bg-rose-500/20 text-rose-300 border-rose-500/40';
+      case 'PATCH':
+        return 'bg-purple-500/20 text-purple-300 border-purple-500/40';
+      default:
+        return 'bg-slate-500/20 text-slate-300 border-slate-500/40';
+    }
+  }
+
+  public getRoleBadgeClass(role: string): string {
+    switch (role?.toLowerCase()) {
+      case 'controller':
+        return 'bg-purple-500/20 text-purple-300 border-purple-500/40';
+      case 'service':
+        return 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40';
+      case 'repository':
+        return 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40';
+      case 'gateway / client':
+        return 'bg-amber-500/20 text-amber-300 border-amber-500/40';
+      case 'database':
+        return 'bg-blue-500/20 text-blue-300 border-blue-500/40';
+      case 'entity / model':
+      case 'dto / request':
+        return 'bg-rose-500/20 text-rose-300 border-rose-500/40';
+      default:
+        return 'bg-slate-500/20 text-slate-300 border-slate-500/40';
     }
   }
 }

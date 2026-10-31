@@ -104,6 +104,29 @@ export interface DependencyEdge {
   description?: string;
 }
 
+export interface ApiCallStep {
+  targetTypeName: string;
+  targetFilePath?: string;
+  memberName: string;
+  lineNumber: number;
+  codeSnippet: string;
+  reason: string;
+  stepOrder: number;
+  stepRole: string;
+}
+
+export interface ApiEndpointInfo {
+  id: string;
+  controllerName: string;
+  controllerFilePath: string;
+  actionName: string;
+  httpVerb: string;
+  routeTemplate: string;
+  lineNumber: number;
+  codeSnippet?: string;
+  downstreamCalls: ApiCallStep[];
+}
+
 export interface BranchComparison {
   id: string;
   repositoryPath: string;
@@ -121,6 +144,7 @@ export interface BranchComparison {
   commits: CommitInfo[];
   graphNodes: DependencyNode[];
   graphEdges: DependencyEdge[];
+  endpoints?: ApiEndpointInfo[];
   coverageReport?: BranchCoverageReport;
   analyzedAt: string;
 }

@@ -196,7 +196,78 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
             }
         }
 
-        return new AnalysisResult(edges, symbolNodes, fileSymbols);
+        // 4. Resolve API Endpoints and multi-tier downstream route call graph
+        var endpoints = new List<ApiEndpointInfo>();
+        foreach (var (filePath, parsed) in csharpParsed)
+        {
+            foreach (var ep in parsed.Endpoints)
+            {
+                // Resolve direct step file paths
+                foreach (var step in ep.DownstreamCalls)
+                {
+                    var target = ResolveTargetType(step.TargetTypeName, repoPath, typeRegistry);
+                    if (target.HasValue)
+                    {
+                        step.TargetFilePath = target.Value.FilePath;
+                    }
+
+                    // If target is an interface, check who implements it
+                    var impl = typeRegistry.Values.FirstOrDefault(v => v.TypeInfo.BaseAndInterfaceTypes.Contains(step.TargetTypeName, StringComparer.OrdinalIgnoreCase));
+                    if (impl != default && !string.IsNullOrEmpty(impl.FilePath))
+                    {
+                        step.TargetFilePath ??= impl.FilePath;
+                    }
+                }
+
+                // Expand Tier 2 downstream dependencies
+                var directTargetTypes = ep.DownstreamCalls.Select(s => s.TargetTypeName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var tier2Steps = new List<ApiCallStep>();
+
+                foreach (var directType in directTargetTypes)
+                {
+                    var matchedTypes = typeRegistry.Values
+                        .Where(v => string.Equals(v.TypeInfo.Name, directType, StringComparison.OrdinalIgnoreCase) ||
+                                    v.TypeInfo.BaseAndInterfaceTypes.Contains(directType, StringComparer.OrdinalIgnoreCase))
+                        .Select(v => v.TypeInfo)
+                        .ToList();
+
+                    foreach (var mType in matchedTypes)
+                    {
+                        foreach (var ev in mType.Evidences)
+                        {
+                            if (!directTargetTypes.Contains(ev.TargetTypeName) && !string.Equals(ev.TargetTypeName, ep.ControllerName, StringComparison.OrdinalIgnoreCase))
+                            {
+                                var t2Target = ResolveTargetType(ev.TargetTypeName, repoPath, typeRegistry);
+                                tier2Steps.Add(new ApiCallStep
+                                {
+                                    TargetTypeName = ev.TargetTypeName,
+                                    TargetFilePath = t2Target?.FilePath,
+                                    MemberName = "dependency",
+                                    LineNumber = ev.LineNumber,
+                                    CodeSnippet = ev.CodeSnippet,
+                                    Reason = $"{mType.Name} references {ev.TargetTypeName} ({ev.Reason})",
+                                    StepOrder = 2,
+                                    StepRole = InferStepRole(ev.TargetTypeName)
+                                });
+                            }
+                        }
+                    }
+                }
+
+                var seenT2 = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var s in tier2Steps)
+                {
+                    if (seenT2.Add(s.TargetTypeName) && ep.DownstreamCalls.All(d => !string.Equals(d.TargetTypeName, s.TargetTypeName, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        ep.DownstreamCalls.Add(s);
+                    }
+                }
+
+                endpoints.Add(ep);
+            }
+        }
+
+        return new AnalysisResult(edges, symbolNodes, fileSymbols, endpoints);
     }
 
     private static void AddEdge(List<DependencyEdge> edges, DependencyEdge edge)
@@ -277,5 +348,16 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
         }
 
         return string.Join('/', stack);
+    }
+
+    private static string InferStepRole(string typeName)
+    {
+        if (typeName.EndsWith("Controller", StringComparison.OrdinalIgnoreCase)) return "Controller";
+        if (typeName.EndsWith("Service", StringComparison.OrdinalIgnoreCase) || typeName.EndsWith("Manager", StringComparison.OrdinalIgnoreCase) || typeName.EndsWith("Handler", StringComparison.OrdinalIgnoreCase)) return "Service";
+        if (typeName.EndsWith("Repository", StringComparison.OrdinalIgnoreCase) || typeName.EndsWith("Repo", StringComparison.OrdinalIgnoreCase)) return "Repository";
+        if (typeName.EndsWith("Gateway", StringComparison.OrdinalIgnoreCase) || typeName.EndsWith("Client", StringComparison.OrdinalIgnoreCase) || typeName.EndsWith("Adapter", StringComparison.OrdinalIgnoreCase)) return "Gateway / Client";
+        if (typeName.EndsWith("DbContext", StringComparison.OrdinalIgnoreCase) || typeName.EndsWith("Context", StringComparison.OrdinalIgnoreCase) || typeName.EndsWith("Database", StringComparison.OrdinalIgnoreCase)) return "Database";
+        if (typeName.EndsWith("Dto", StringComparison.OrdinalIgnoreCase) || typeName.EndsWith("Model", StringComparison.OrdinalIgnoreCase) || typeName.EndsWith("Request", StringComparison.OrdinalIgnoreCase) || typeName.EndsWith("Response", StringComparison.OrdinalIgnoreCase)) return "DTO / Request";
+        return "Component";
     }
 }
