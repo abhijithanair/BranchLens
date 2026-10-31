@@ -55,6 +55,41 @@ export interface HoveredEdgeInfo {
             </select>
           </div>
 
+          <!-- Graph Scope Toggle (Branch Changes vs Full Context) -->
+          <div class="flex items-center bg-[var(--bg-canvas)] rounded-md p-0.5 border border-[var(--border-subtle)] border-r border-[var(--border-subtle)] pr-0.5">
+            <button 
+              (click)="setGraphScope('branch')"
+              [class.bg-[var(--bg-surface-hover)]]="graphScope() === 'branch'"
+              [class.text-indigo-400]="graphScope() === 'branch'"
+              [class.font-semibold]="graphScope() === 'branch'"
+              [class.text-[var(--text-muted)]]="graphScope() !== 'branch'"
+              class="flex items-center space-x-1 px-2 py-1 rounded text-[11px] transition-colors cursor-pointer"
+              title="Default: Show only files modified or added in this branch">
+              <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <line x1="6" y1="3" x2="6" y2="15"></line>
+                <circle cx="18" cy="6" r="3"></circle>
+                <circle cx="6" cy="18" r="3"></circle>
+                <path d="M18 9a9 9 0 0 1-9 9"></path>
+              </svg>
+              <span>Branch Changes</span>
+            </button>
+            <button 
+              (click)="setGraphScope('full')"
+              [class.bg-[var(--bg-surface-hover)]]="graphScope() === 'full'"
+              [class.text-cyan-400]="graphScope() === 'full'"
+              [class.font-semibold]="graphScope() === 'full'"
+              [class.text-[var(--text-muted)]]="graphScope() !== 'full'"
+              class="flex items-center space-x-1 px-2 py-1 rounded text-[11px] transition-colors cursor-pointer"
+              title="Show branch changes plus connected unchanged base repository files">
+              <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="12" cy="12" r="10"></circle>
+                <line x1="2" y1="12" x2="22" y2="12"></line>
+                <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1 4-10z"></path>
+              </svg>
+              <span>Full Context</span>
+            </button>
+          </div>
+
           <!-- Interaction Mode Toggle (Pan Canvas vs Move Boxes) -->
           <div class="flex items-center bg-[var(--bg-canvas)] rounded-md p-0.5 border border-[var(--border-subtle)] border-r border-[var(--border-subtle)] pr-0.5">
             <button 
@@ -466,6 +501,15 @@ export class GraphComponent implements OnInit, OnDestroy {
 
   // Interaction Mode: 'pan' (moves entire canvas) vs 'move' (moves individual boxes)
   public graphInteractionMode = signal<'pan' | 'move'>('pan');
+
+  // Graph Scope: 'branch' (default, only branch-modified/added files) vs 'full' (with base files)
+  public graphScope = signal<'branch' | 'full'>('branch');
+
+  public setGraphScope(scope: 'branch' | 'full'): void {
+    if (this.graphScope() === scope) return;
+    this.graphScope.set(scope);
+    this.renderGraph();
+  }
 
   // Test lines visibility toggle
   public hideTestLines = signal<boolean>(false);
@@ -945,37 +989,76 @@ export class GraphComponent implements OnInit, OnDestroy {
     if (!comp) return;
 
     this.cy.elements().remove();
+    this.deselectAll();
+
+    const isBranchOnly = this.graphScope() === 'branch';
+
+    // 1. Identify which file nodes to include
+    const fileNodes = isBranchOnly
+      ? comp.graphNodes.filter(n => n.nodeType === 'File' && n.changeStatus !== 'Unchanged')
+      : comp.graphNodes.filter(n => n.nodeType === 'File');
+
+    const includedFileIds = new Set(fileNodes.map(n => n.id));
+
+    // 2. Identify which folder nodes are needed to house the included file nodes
+    const neededFolderIds = new Set<string>();
+    for (const fileNode of fileNodes) {
+      let parent = fileNode.parentId;
+      while (parent) {
+        neededFolderIds.add(parent);
+        const parentFolder = comp.graphNodes.find(n => n.id === parent);
+        parent = parentFolder?.parentId;
+      }
+    }
+
+    const folderNodes = comp.graphNodes.filter(n => n.nodeType === 'Folder' && neededFolderIds.has(n.id));
 
     const elements: cytoscape.ElementDefinition[] = [];
 
-    // Add nodes
-    for (const node of comp.graphNodes) {
+    // Add folders first
+    for (const folder of folderNodes) {
       elements.push({
         group: 'nodes',
         data: {
-          id: node.id,
-          label: node.label,
-          filePath: node.filePath,
-          parent: node.parentId || undefined,
-          changeStatus: node.changeStatus,
-          nodeType: node.nodeType,
-          isTest: node.isTest ? 'true' : 'false'
+          id: folder.id,
+          label: folder.label,
+          parent: folder.parentId && neededFolderIds.has(folder.parentId) ? folder.parentId : undefined,
+          changeStatus: 'Unchanged',
+          nodeType: 'Folder'
         }
       });
     }
 
-    // Add Edges with rich edgeModel
-    for (const edge of comp.graphEdges) {
+    // Add file nodes
+    for (const file of fileNodes) {
       elements.push({
-        group: 'edges',
+        group: 'nodes',
         data: {
-          id: edge.id,
-          source: edge.sourceId,
-          target: edge.targetId,
-          relation: edge.relationshipType,
-          edgeModel: edge
+          id: file.id,
+          label: file.label,
+          filePath: file.filePath,
+          parent: file.parentId && neededFolderIds.has(file.parentId) ? file.parentId : undefined,
+          changeStatus: file.changeStatus,
+          nodeType: file.nodeType,
+          isTest: file.isTest ? 'true' : 'false'
         }
       });
+    }
+
+    // Add edges where both source and target are in the active graph
+    for (const edge of comp.graphEdges) {
+      if (includedFileIds.has(edge.sourceId) && includedFileIds.has(edge.targetId)) {
+        elements.push({
+          group: 'edges',
+          data: {
+            id: edge.id,
+            source: edge.sourceId,
+            target: edge.targetId,
+            relation: edge.relationshipType,
+            edgeModel: edge
+          }
+        });
+      }
     }
 
     this.cy.add(elements);
