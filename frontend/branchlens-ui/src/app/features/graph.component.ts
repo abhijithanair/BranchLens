@@ -36,7 +36,7 @@ export interface HoveredEdgeInfo {
       <div class="flex-1 h-full relative flex flex-col">
         
         <!-- Graph Floating Toolbar -->
-        <div class="absolute top-3 left-3 z-20 flex items-center space-x-2 bg-[var(--bg-surface-elevated)] border border-[var(--border-default)] p-1.5 rounded-lg shadow-xl text-xs backdrop-blur-sm">
+        <div class="absolute top-3 left-3 z-20 flex flex-wrap items-center gap-2 bg-[var(--bg-surface-elevated)] border border-[var(--border-default)] p-1.5 rounded-lg shadow-xl text-xs backdrop-blur-md max-w-[calc(100%-24px)]">
           
           <!-- Layout Selector -->
           <div class="flex items-center space-x-1 border-r border-[var(--border-subtle)] pr-2">
@@ -49,6 +49,67 @@ export interface HoveredEdgeInfo {
               <option value="fcose" class="bg-[var(--bg-surface)]">Clustered (fCoSE)</option>
               <option value="concentric" class="bg-[var(--bg-surface)]">Concentric</option>
             </select>
+          </div>
+
+          <!-- Interaction Mode Toggle (Pan Canvas vs Move Boxes) -->
+          <div class="flex items-center bg-[var(--bg-canvas)] rounded-md p-0.5 border border-[var(--border-subtle)] border-r border-[var(--border-subtle)] pr-0.5">
+            <button 
+              (click)="setInteractionMode('pan')"
+              [class.bg-[var(--bg-surface-hover)]]="graphInteractionMode() === 'pan'"
+              [class.text-[var(--text-primary)]]="graphInteractionMode() === 'pan'"
+              [class.font-semibold]="graphInteractionMode() === 'pan'"
+              [class.text-[var(--text-muted)]]="graphInteractionMode() !== 'pan'"
+              class="flex items-center space-x-1 px-2 py-1 rounded text-[11px] transition-colors cursor-pointer"
+              title="Pan Canvas Mode: Dragging anywhere moves the whole canvas">
+              <svg class="w-3.5 h-3.5 text-indigo-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M18 11V6a2 2 0 0 0-2-2v0a2 2 0 0 0-2 2v0"></path>
+                <path d="M14 10V4a2 2 0 0 0-2-2v0a2 2 0 0 0-2 2v6"></path>
+                <path d="M10 10.5V6a2 2 0 0 0-2-2v0a2 2 0 0 0-2 2v8"></path>
+                <path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"></path>
+              </svg>
+              <span>Pan Canvas</span>
+            </button>
+
+            <button 
+              (click)="setInteractionMode('move')"
+              [class.bg-indigo-600]="graphInteractionMode() === 'move'"
+              [class.text-white]="graphInteractionMode() === 'move'"
+              [class.font-semibold]="graphInteractionMode() === 'move'"
+              [class.text-[var(--text-muted)]]="graphInteractionMode() !== 'move'"
+              class="flex items-center space-x-1 px-2 py-1 rounded text-[11px] transition-colors cursor-pointer"
+              title="Move Boxes Mode: Drag individual sections and boxes to reposition">
+              <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="5 9 2 12 5 15"></polyline>
+                <polyline points="9 5 12 2 15 5"></polyline>
+                <polyline points="15 19 12 22 9 19"></polyline>
+                <polyline points="19 9 22 12 19 15"></polyline>
+                <line x1="2" y1="12" x2="22" y2="12"></line>
+                <line x1="12" y1="2" x2="12" y2="22"></line>
+              </svg>
+              <span>Move Boxes</span>
+            </button>
+          </div>
+
+          <!-- Test Lines Toggle -->
+          <div class="border-r border-[var(--border-subtle)] pr-2">
+            <button 
+              (click)="toggleHideTestLines()"
+              [class.bg-purple-600/20]="!hideTestLines()"
+              [class.text-purple-300]="!hideTestLines()"
+              [class.border-purple-500/40]="!hideTestLines()"
+              [class.bg-[var(--bg-canvas)]]="hideTestLines()"
+              [class.text-[var(--text-muted)]]="hideTestLines()"
+              [class.border-[var(--border-subtle)]]="hideTestLines()"
+              class="flex items-center space-x-1.5 px-2 py-1 rounded border text-[11px] font-medium transition-colors cursor-pointer"
+              [title]="hideTestLines() ? 'Show test connections in graph' : 'Hide test connection lines to reduce clutter'">
+              <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M10 2v7.31"></path>
+                <path d="M14 2v7.31"></path>
+                <path d="M8.5 2h7"></path>
+                <path d="M14 9.3a6.5 6.5 0 1 1-4 0"></path>
+              </svg>
+              <span>{{ hideTestLines() ? 'Test Lines: Hidden' : 'Test Lines: Visible' }}</span>
+            </button>
           </div>
 
           <!-- Zoom Controls -->
@@ -85,16 +146,53 @@ export interface HoveredEdgeInfo {
           </button>
 
           <!-- Search Node Input -->
-          <div class="relative ml-2">
+          <div class="relative ml-1">
             <input 
               type="text"
               [(ngModel)]="filterQuery"
               (ngModelChange)="onFilterNodes()"
               placeholder="Find node..."
-              class="w-32 px-2 py-0.5 rounded bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-primary)] outline-none" />
+              class="w-28 px-2 py-0.5 rounded bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-primary)] outline-none" />
           </div>
 
         </div>
+
+        <!-- Connection Focus Header Banner (when a box is clicked) -->
+        @if (state.selectedNode(); as selNode) {
+          <div class="absolute top-3 right-3 z-20 flex items-center space-x-3 bg-[var(--bg-surface-elevated)] border border-[var(--border-default)] px-3.5 py-1.5 rounded-lg shadow-2xl text-xs backdrop-blur-md">
+            
+            <div class="flex items-center space-x-1.5 text-[var(--text-primary)] font-semibold font-mono text-[11px] border-r border-[var(--border-subtle)] pr-3">
+              <span class="w-2 h-2 rounded-full bg-indigo-500"></span>
+              <span class="truncate max-w-[140px]">{{ selNode.label }}</span>
+            </div>
+
+            <!-- Outgoing Indicator (Cyan) -->
+            <div class="flex items-center space-x-1.5 font-medium text-cyan-400" title="Outgoing connections: files this file calls or depends on">
+              <span class="w-2.5 h-2.5 rounded-full bg-cyan-400"></span>
+              <span>Outgoing (Dependencies):</span>
+              <span class="px-1.5 py-0.2 rounded bg-cyan-500/20 text-cyan-300 font-mono text-[11px] font-bold">{{ outgoingCount() }}</span>
+            </div>
+
+            <span class="text-[var(--border-subtle)]">|</span>
+
+            <!-- Incoming Indicator (Purple) -->
+            <div class="flex items-center space-x-1.5 font-medium text-purple-400" title="Incoming connections: files that call or test this file">
+              <span class="w-2.5 h-2.5 rounded-full bg-purple-400"></span>
+              <span>Incoming (Dependents):</span>
+              <span class="px-1.5 py-0.2 rounded bg-purple-500/20 text-purple-300 font-mono text-[11px] font-bold">{{ incomingCount() }}</span>
+            </div>
+
+            <button 
+              (click)="deselectAll()"
+              class="ml-1 p-1 rounded hover:bg-[var(--bg-surface-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+              title="Reset highlight (Show all)">
+              <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <line x1="18" y1="6" x2="6" y2="18"></line>
+                <line x1="6" y1="6" x2="18" y2="18"></line>
+              </svg>
+            </button>
+          </div>
+        }
 
         <!-- Cytoscape Canvas Container -->
         <div #cyContainer class="w-full h-full flex-1"></div>
@@ -182,31 +280,31 @@ export interface HoveredEdgeInfo {
         }
 
         <!-- Legend Overlay with Hint -->
-        <div class="absolute bottom-3 left-3 z-10 flex flex-wrap items-center gap-3 bg-[var(--bg-surface-elevated)]/90 border border-[var(--border-subtle)] px-3 py-1.5 rounded-md text-[10px] text-[var(--text-secondary)] backdrop-blur-sm">
+        <div class="absolute bottom-3 left-3 z-10 flex flex-wrap items-center gap-3 bg-[var(--bg-surface-elevated)]/95 border border-[var(--border-default)] px-3 py-1.5 rounded-md text-[10px] text-[var(--text-secondary)] backdrop-blur-md shadow-lg">
           <div class="flex items-center space-x-1.5">
-            <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+            <span class="w-2.5 h-2.5 rounded-sm bg-emerald-500"></span>
             <span>Added</span>
           </div>
           <div class="flex items-center space-x-1.5">
-            <span class="w-2 h-2 rounded-full bg-amber-400"></span>
+            <span class="w-2.5 h-2.5 rounded-sm bg-amber-500"></span>
             <span>Modified</span>
           </div>
           <div class="flex items-center space-x-1.5">
-            <span class="w-2 h-2 rounded-full bg-rose-400"></span>
+            <span class="w-2.5 h-2.5 rounded-sm bg-rose-500"></span>
             <span>Deleted</span>
           </div>
           <div class="flex items-center space-x-1.5">
-            <span class="w-2 h-2 rounded-full bg-purple-400"></span>
+            <span class="w-2.5 h-2.5 rounded-sm bg-purple-500"></span>
             <span>Test</span>
           </div>
           <span class="text-[var(--border-default)]">|</span>
-          <div class="flex items-center space-x-1 text-indigo-400 font-medium">
-            <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <circle cx="12" cy="12" r="10"></circle>
-              <line x1="12" y1="16" x2="12" y2="12"></line>
-              <line x1="12" y1="8" x2="12.01" y2="8"></line>
-            </svg>
-            <span>Hover connection to view code link</span>
+          <div class="flex items-center space-x-1.5 font-medium text-cyan-400">
+            <span class="w-2.5 h-0.5 bg-cyan-400"></span>
+            <span>Outgoing (Cyan)</span>
+          </div>
+          <div class="flex items-center space-x-1.5 font-medium text-purple-400">
+            <span class="w-2.5 h-0.5 bg-purple-400"></span>
+            <span>Incoming (Purple)</span>
           </div>
         </div>
 
@@ -229,8 +327,8 @@ export interface HoveredEdgeInfo {
               </div>
 
               <button 
-                (click)="state.selectNode(null)"
-                class="p-1 rounded hover:bg-[var(--bg-surface-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)]">
+                (click)="deselectAll()"
+                class="p-1 rounded hover:bg-[var(--bg-surface-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer">
                 <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                   <line x1="18" y1="6" x2="6" y2="18"></line>
                   <line x1="6" y1="6" x2="18" y2="18"></line>
@@ -272,12 +370,12 @@ export interface HoveredEdgeInfo {
 
               <!-- Degree Metrics -->
               <div class="grid grid-cols-2 gap-2">
-                <div class="bg-[var(--bg-canvas)] p-2 rounded border border-[var(--border-subtle)]">
-                  <div class="text-[10px] text-[var(--text-muted)]">Dependents (In)</div>
+                <div class="bg-[var(--bg-canvas)] p-2 rounded border border-purple-500/20">
+                  <div class="text-[10px] text-purple-400 font-medium">Incoming (Dependents)</div>
                   <div class="font-bold text-sm text-[var(--text-primary)]">{{ node.inDegree }}</div>
                 </div>
-                <div class="bg-[var(--bg-canvas)] p-2 rounded border border-[var(--border-subtle)]">
-                  <div class="text-[10px] text-[var(--text-muted)]">Dependencies (Out)</div>
+                <div class="bg-[var(--bg-canvas)] p-2 rounded border border-cyan-500/20">
+                  <div class="text-[10px] text-cyan-400 font-medium">Outgoing (Dependencies)</div>
                   <div class="font-bold text-sm text-[var(--text-primary)]">{{ node.outDegree }}</div>
                 </div>
               </div>
@@ -326,8 +424,8 @@ export interface HoveredEdgeInfo {
               </div>
 
               <button 
-                (click)="selectedEdge.set(null); clearHighlight()"
-                class="p-1 rounded hover:bg-[var(--bg-surface-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)]">
+                (click)="deselectAll()"
+                class="p-1 rounded hover:bg-[var(--bg-surface-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer">
                 <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                   <line x1="18" y1="6" x2="6" y2="18"></line>
                   <line x1="6" y1="6" x2="18" y2="18"></line>
@@ -437,6 +535,16 @@ export class GraphComponent implements OnInit, OnDestroy {
   public currentLayout = 'dagre';
   public filterQuery = '';
 
+  // Interaction Mode: 'pan' (moves entire canvas) vs 'move' (moves individual boxes)
+  public graphInteractionMode = signal<'pan' | 'move'>('pan');
+
+  // Test lines visibility toggle
+  public hideTestLines = signal<boolean>(false);
+
+  // Connection counters for currently focused node
+  public incomingCount = signal<number>(0);
+  public outgoingCount = signal<number>(0);
+
   public hoveredEdge = signal<HoveredEdgeInfo | null>(null);
   public tooltipPos = signal<{ x: number; y: number }>({ x: 0, y: 0 });
   public selectedEdge = signal<HoveredEdgeInfo | null>(null);
@@ -467,82 +575,116 @@ export class GraphComponent implements OnInit, OnDestroy {
       container: this.cyContainer.nativeElement,
       boxSelectionEnabled: false,
       autounselectify: false,
+      // By default in 'pan' mode: nodes cannot be grabbed individually
+      autoungrabify: true,
+      userPanningEnabled: true,
       style: [
-        // Default Node
+        // Default Node (Solid 2px border, high contrast)
         {
           selector: 'node',
           style: {
             'label': 'data(label)',
             'color': '#f8fafc',
             'font-size': '11px',
-            'font-family': 'Inter, sans-serif',
+            'font-weight': 600,
+            'font-family': 'Inter, system-ui, sans-serif',
             'text-valign': 'center',
             'text-halign': 'center',
-            'background-color': '#12151f',
-            'border-width': 1.5,
-            'border-color': '#2b334d',
+            'background-color': '#151926',
+            'border-width': 2.0,
+            'border-color': '#3b476b',
             'width': 'label',
-            'height': 34,
-            'padding': '10px',
+            'height': 36,
+            'padding': '12px',
             'shape': 'roundrectangle'
           }
         },
-        // Compound Folder Containers
+        // Compound Folder Containers (Solid 2px border, solid contrast)
         {
           selector: 'node[nodeType = "Folder"]',
           style: {
-            'background-color': '#0b0d13',
-            'background-opacity': 0.7,
-            'border-width': 1.5,
-            'border-color': '#283149',
-            'border-style': 'dashed',
-            'font-size': '10px',
-            'color': '#94a3b8',
+            'background-color': '#0d111d',
+            'background-opacity': 0.85,
+            'border-width': 2.0,
+            'border-color': '#475569',
+            'border-style': 'solid',
+            'font-size': '11px',
+            'font-weight': 700,
+            'color': '#cbd5e1',
             'text-valign': 'top',
             'text-halign': 'center',
-            'padding': '16px',
+            'padding': '18px',
             'opacity': 1.0
           }
         },
-        // Added File
+        // Added File (Rich solid emerald)
         {
           selector: 'node[changeStatus = "Added"]',
           style: {
             'border-color': '#10b981',
-            'background-color': '#06281e'
+            'border-width': 2.5,
+            'background-color': '#062d22',
+            'color': '#ecfdf5'
           }
         },
-        // Modified File
+        // Modified File (Rich solid amber)
         {
           selector: 'node[changeStatus = "Modified"]',
           style: {
             'border-color': '#f59e0b',
-            'background-color': '#291d06'
+            'border-width': 2.5,
+            'background-color': '#332104',
+            'color': '#fffbeb'
           }
         },
-        // Deleted File
+        // Deleted File (Rich solid rose)
         {
           selector: 'node[changeStatus = "Deleted"]',
           style: {
             'border-color': '#f43f5e',
-            'background-color': '#290b12'
+            'border-width': 2.5,
+            'background-color': '#360914',
+            'color': '#fff1f2'
           }
         },
-        // Test Node
+        // Test Node (Rich solid purple)
         {
           selector: 'node[isTest = "true"]',
           style: {
             'border-color': '#a855f7',
-            'background-color': '#1f0d33'
+            'border-width': 2.5,
+            'background-color': '#240c3d',
+            'color': '#faf5ff'
           }
         },
-        // Selected Node Highlight
+        // Node Selected Focus (Glowing white/indigo border)
         {
-          selector: 'node:selected',
+          selector: 'node.node-selected-focus',
           style: {
-            'border-color': '#6366f1',
-            'border-width': 3,
-            'opacity': 1
+            'border-color': '#ffffff',
+            'border-width': 3.5,
+            'opacity': 1.0,
+            'z-index': 999
+          }
+        },
+        // Outgoing Target Node (Cyan border)
+        {
+          selector: 'node.node-outgoing-target',
+          style: {
+            'border-color': '#06b6d4',
+            'border-width': 3.0,
+            'opacity': 1.0,
+            'z-index': 888
+          }
+        },
+        // Incoming Source Node (Purple border)
+        {
+          selector: 'node.node-incoming-source',
+          style: {
+            'border-color': '#a855f7',
+            'border-width': 3.0,
+            'opacity': 1.0,
+            'z-index': 888
           }
         },
         // Connected Hover on Source/Target Nodes
@@ -550,20 +692,20 @@ export class GraphComponent implements OnInit, OnDestroy {
           selector: 'node.connected-hover',
           style: {
             'border-color': '#38bdf8',
-            'border-width': 2.5
+            'border-width': 3.0
           }
         },
-        // Edges base
+        // Base Edges (Solid 2.5px width)
         {
           selector: 'edge',
           style: {
-            'width': 2,
-            'line-color': '#475569',
-            'target-arrow-color': '#475569',
+            'width': 2.5,
+            'line-color': '#64748b',
+            'target-arrow-color': '#64748b',
             'target-arrow-shape': 'triangle',
             'curve-style': 'bezier',
-            'arrow-scale': 0.85,
-            'opacity': 0.8,
+            'arrow-scale': 1.0,
+            'opacity': 0.9,
             'underlay-color': '#38bdf8',
             'underlay-padding': 6,
             'underlay-opacity': 0
@@ -600,8 +742,50 @@ export class GraphComponent implements OnInit, OnDestroy {
             'line-color': '#a855f7',
             'target-arrow-color': '#a855f7',
             'line-style': 'dashed',
-            'width': 2,
+            'width': 2.5,
             'opacity': 0.95
+          }
+        },
+        // Hidden Test Edge class
+        {
+          selector: 'edge.test-hidden',
+          style: {
+            'display': 'none'
+          }
+        },
+        // OUTGOING Edge Highlight (Vibrant Cyan #06b6d4)
+        {
+          selector: 'edge.edge-outgoing',
+          style: {
+            'line-color': '#06b6d4',
+            'target-arrow-color': '#06b6d4',
+            'width': 3.5,
+            'opacity': 1.0,
+            'arrow-scale': 1.25,
+            'z-index': 9999
+          }
+        },
+        // INCOMING Edge Highlight (Vibrant Purple #a855f7)
+        {
+          selector: 'edge.edge-incoming',
+          style: {
+            'line-color': '#a855f7',
+            'target-arrow-color': '#a855f7',
+            'width': 3.5,
+            'opacity': 1.0,
+            'arrow-scale': 1.25,
+            'z-index': 9999
+          }
+        },
+        // Generic Highlighted Edge
+        {
+          selector: 'edge.highlighted',
+          style: {
+            'line-color': '#818cf8',
+            'target-arrow-color': '#818cf8',
+            'width': 3.5,
+            'opacity': 1.0,
+            'z-index': 9998
           }
         },
         // Hovered Edge Effect
@@ -610,42 +794,29 @@ export class GraphComponent implements OnInit, OnDestroy {
           style: {
             'line-color': '#38bdf8',
             'target-arrow-color': '#38bdf8',
-            'width': 3.5,
+            'width': 4.0,
             'opacity': 1.0,
-            'arrow-scale': 1.1,
+            'arrow-scale': 1.3,
             'z-index': 9999,
-            'underlay-opacity': 0.2
+            'underlay-opacity': 0.25
           }
         },
-        // Highlighted Neighborhood
-        {
-          selector: 'node.highlighted',
-          style: {
-            'border-color': '#818cf8',
-            'border-width': 3,
-            'opacity': 1
-          }
-        },
-        {
-          selector: 'edge.highlighted',
-          style: {
-            'line-color': '#818cf8',
-            'target-arrow-color': '#818cf8',
-            'width': 3,
-            'opacity': 1
-          }
-        },
-        // Dimmed Elements (leaves only, never folders!)
-        {
-          selector: 'node.dimmed:not([nodeType = "Folder"])',
-          style: {
-            'opacity': 0.2
-          }
-        },
+        // DIMMED ELEMENTS: Unrelated edges turn completely dark, zero colored hue!
         {
           selector: 'edge.dimmed',
           style: {
-            'opacity': 0.08
+            'opacity': 0.04,
+            'line-color': '#0f1422',
+            'target-arrow-color': '#0f1422',
+            'z-index': 0
+          }
+        },
+        {
+          selector: 'node.dimmed:not([nodeType = "Folder"])',
+          style: {
+            'opacity': 0.12,
+            'border-color': '#1a2233',
+            'background-color': '#090c14'
           }
         }
       ]
@@ -685,12 +856,52 @@ export class GraphComponent implements OnInit, OnDestroy {
     // Canvas Background Click -> Deselect All
     this.cy.on('tap', (evt: EventObject) => {
       if (evt.target === this.cy) {
-        this.clearHighlight();
-        this.state.selectNode(null);
-        this.selectedEdge.set(null);
-        this.hoveredEdge.set(null);
+        this.deselectAll();
       }
     });
+  }
+
+  public setInteractionMode(mode: 'pan' | 'move'): void {
+    this.graphInteractionMode.set(mode);
+    if (!this.cy) return;
+
+    if (mode === 'pan') {
+      // In Pan Canvas mode: Dragging moves the whole canvas. Individual boxes are ungrabified
+      this.cy.autoungrabify(true);
+      this.cy.userPanningEnabled(true);
+    } else {
+      // In Move Boxes mode: User can drag individual boxes to customize positions
+      this.cy.autoungrabify(false);
+      this.cy.userPanningEnabled(true);
+    }
+  }
+
+  public toggleHideTestLines(): void {
+    const next = !this.hideTestLines();
+    this.hideTestLines.set(next);
+    if (!this.cy) return;
+
+    if (next) {
+      this.cy.edges('[relation = "TESTS"]').addClass('test-hidden');
+    } else {
+      this.cy.edges('[relation = "TESTS"]').removeClass('test-hidden');
+    }
+
+    // Refresh active neighborhood highlight if a node is currently selected
+    const selectedNodeId = this.state.selectedNode()?.id;
+    if (selectedNodeId) {
+      const cyNode = this.cy.getElementById(selectedNodeId);
+      if (cyNode && cyNode.length > 0) {
+        this.highlightNeighborhood(cyNode);
+      }
+    }
+  }
+
+  public deselectAll(): void {
+    this.clearHighlight();
+    this.state.selectNode(null);
+    this.selectedEdge.set(null);
+    this.hoveredEdge.set(null);
   }
 
   private renderGraph(): void {
@@ -732,10 +943,22 @@ export class GraphComponent implements OnInit, OnDestroy {
     }
 
     this.cy.add(elements);
+
+    // Apply test lines visibility
+    if (this.hideTestLines()) {
+      this.cy.edges('[relation = "TESTS"]').addClass('test-hidden');
+    }
+
+    // Apply interaction mode (pan vs move)
+    this.setInteractionMode(this.graphInteractionMode());
+
     this.applyLayout();
   }
 
   private handleEdgeHover(edge: any, evt: EventObject): void {
+    // If a node is currently focused and selected, avoid overriding its incoming/outgoing colors
+    if (this.state.selectedNode()) return;
+
     edge.addClass('edge-hovered');
     edge.source().addClass('connected-hover');
     edge.target().addClass('connected-hover');
@@ -910,21 +1133,45 @@ export class GraphComponent implements OnInit, OnDestroy {
       const descendants = node.descendants();
       const active = node.add(descendants).add(node.ancestors());
       this.cy.elements().not(active).filter('node:not([nodeType = "Folder"]), edge').addClass('dimmed');
-      node.addClass('highlighted');
+      node.addClass('node-selected-focus');
       return;
     }
 
-    const connectedEdges = node.connectedEdges();
-    const connectedNeighbors = connectedEdges.connectedNodes();
-    
-    const activeElements = node
-      .add(connectedEdges)
-      .add(connectedNeighbors);
+    // 1. Separate outgoing (dependencies) vs incoming (dependents)
+    const allOutgoing = node.outgoers('edge');
+    const allIncoming = node.incomers('edge');
 
-    const activeWithAncestors = activeElements.add(activeElements.ancestors());
+    // Respect test lines visibility setting
+    const activeOutgoing = this.hideTestLines() ? allOutgoing.filter('[relation != "TESTS"]') : allOutgoing;
+    const activeIncoming = this.hideTestLines() ? allIncoming.filter('[relation != "TESTS"]') : allIncoming;
 
-    this.cy.elements().not(activeWithAncestors).filter('node:not([nodeType = "Folder"]), edge').addClass('dimmed');
-    activeElements.addClass('highlighted');
+    const outgoingTargets = activeOutgoing.targets();
+    const incomingSources = activeIncoming.sources();
+
+    this.outgoingCount.set(activeOutgoing.length);
+    this.incomingCount.set(activeIncoming.length);
+
+    // 2. Dim EVERY other edge and non-folder node in the whole canvas
+    // First, dim all edges except active outgoing & incoming
+    const activeEdges = activeOutgoing.add(activeIncoming);
+    this.cy.edges().not(activeEdges).addClass('dimmed');
+
+    // Dim all nodes except self, incoming sources, outgoing targets, and compound folders
+    const activeNodes = node.add(outgoingTargets).add(incomingSources);
+    const activeNodesWithAncestors = activeNodes.add(activeNodes.ancestors());
+    this.cy.nodes('node:not([nodeType = "Folder"])').not(activeNodesWithAncestors).addClass('dimmed');
+
+    // 3. Highlight with distinct colors:
+    // Outgoing edges and targets = CYAN (#06b6d4)
+    activeOutgoing.addClass('edge-outgoing');
+    outgoingTargets.addClass('node-outgoing-target');
+
+    // Incoming edges and sources = PURPLE (#a855f7)
+    activeIncoming.addClass('edge-incoming');
+    incomingSources.addClass('node-incoming-source');
+
+    // Selected central node
+    node.addClass('node-selected-focus');
     node.select();
   }
 
@@ -937,15 +1184,21 @@ export class GraphComponent implements OnInit, OnDestroy {
     const active = edge.add(sourceNode).add(targetNode);
     const activeWithAncestors = active.add(sourceNode.ancestors()).add(targetNode.ancestors());
 
-    this.cy.elements().not(activeWithAncestors).filter('node:not([nodeType = "Folder"]), edge').addClass('dimmed');
+    this.cy.edges().not(edge).addClass('dimmed');
+    this.cy.nodes('node:not([nodeType = "Folder"])').not(activeWithAncestors).addClass('dimmed');
+
     edge.addClass('highlighted');
-    sourceNode.addClass('highlighted');
-    targetNode.addClass('highlighted');
+    sourceNode.addClass('node-incoming-source');
+    targetNode.addClass('node-outgoing-target');
   }
 
   public clearHighlight(): void {
     if (!this.cy) return;
-    this.cy.elements().removeClass('highlighted dimmed edge-hovered connected-hover');
+    this.cy.elements().removeClass(
+      'highlighted dimmed edge-hovered connected-hover edge-incoming edge-outgoing node-incoming-source node-outgoing-target node-selected-focus'
+    );
+    this.incomingCount.set(0);
+    this.outgoingCount.set(0);
   }
 
   public openDiffForNode(node: DependencyNode): void {
