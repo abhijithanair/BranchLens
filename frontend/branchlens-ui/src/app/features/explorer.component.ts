@@ -205,6 +205,28 @@ interface SplitDiffRow {
                   {{ file.coverage.coveragePercentage }}% Test Coverage
                 </span>
               }
+
+              @if (state.targetDiffLineNumber(); as targetLine) {
+                <div class="flex items-center space-x-1.5 px-2.5 py-1 rounded-md bg-indigo-500/20 border border-indigo-500/40 text-indigo-300 text-xs font-medium">
+                  <span class="w-2 h-2 rounded-full bg-indigo-400 animate-ping shrink-0"></span>
+                  <span>Target Line: <strong class="text-white font-mono">{{ targetLine }}</strong> (Connection Evidence)</span>
+                  <button 
+                    (click)="scrollToTargetLine()"
+                    class="px-1.5 py-0.5 rounded bg-indigo-600 hover:bg-indigo-500 text-white text-[10px] font-semibold transition-colors cursor-pointer"
+                    title="Re-scroll to line">
+                    Jump
+                  </button>
+                  <button 
+                    (click)="state.targetDiffLineNumber.set(null)"
+                    class="p-0.5 hover:text-white rounded text-indigo-300 transition-colors cursor-pointer"
+                    title="Dismiss line highlight">
+                    <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <line x1="18" y1="6" x2="6" y2="18"></line>
+                      <line x1="6" y1="6" x2="18" y2="18"></line>
+                    </svg>
+                  </button>
+                </div>
+              }
             </div>
 
             <!-- View Modes & Actions -->
@@ -282,14 +304,22 @@ interface SplitDiffRow {
                         </div>
                       } @else {
                         <div 
-                          [class.bg-emerald-500-10]="line.type === 'add'"
-                          [class.bg-rose-500-10]="line.type === 'delete'"
+                          [id]="line.newLineNumber ? 'diff-line-new-' + line.newLineNumber : (line.oldLineNumber ? 'diff-line-old-' + line.oldLineNumber : null)"
+                          [attr.data-line-number]="line.newLineNumber || line.oldLineNumber"
+                          [class.bg-emerald-500-10]="line.type === 'add' && !isTargetLine(line.newLineNumber, line.oldLineNumber)"
+                          [class.bg-rose-500-10]="line.type === 'delete' && !isTargetLine(line.newLineNumber, line.oldLineNumber)"
+                          [class.bg-indigo-500-25]="isTargetLine(line.newLineNumber, line.oldLineNumber)"
+                          [class.ring-2]="isTargetLine(line.newLineNumber, line.oldLineNumber)"
+                          [class.ring-indigo-400]="isTargetLine(line.newLineNumber, line.oldLineNumber)"
+                          [class.flash-line-highlight]="isTargetLine(line.newLineNumber, line.oldLineNumber)"
                           class="flex items-center hover:bg-white/[0.03] transition-colors leading-relaxed w-fit min-w-full">
                           
                           <!-- Gutter Sticky on Left -->
                           <div class="sticky left-0 flex items-center bg-[var(--bg-surface)] shrink-0 z-10 border-r border-[var(--border-subtle)] select-none">
-                            <div class="w-3.5 flex items-center justify-center">
-                              @if (line.newLineNumber && isLineCovered(line.newLineNumber)) {
+                            <div class="w-4 flex items-center justify-center">
+                              @if (isTargetLine(line.newLineNumber, line.oldLineNumber)) {
+                                <span class="w-2.5 h-2.5 rounded-full bg-indigo-400 shrink-0 shadow-lg shadow-indigo-500/50 animate-pulse" title="Connection Evidence Line"></span>
+                              } @else if (line.newLineNumber && isLineCovered(line.newLineNumber)) {
                                 <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" title="Tested: Line covered by automated test fixture"></span>
                               } @else if (line.newLineNumber && isLineUncovered(line.newLineNumber)) {
                                 <span class="w-1.5 h-1.5 rounded-full bg-rose-400 shrink-0" title="Uncovered: No automated test covers this line"></span>
@@ -329,7 +359,14 @@ interface SplitDiffRow {
                           {{ row.headerContent }}
                         </div>
                       } @else {
-                        <div class="grid grid-cols-2 divide-x divide-[var(--border-subtle)] text-[11px] leading-relaxed w-fit min-w-full">
+                        <div 
+                          [id]="row.right?.lineNum ? 'diff-line-new-' + row.right?.lineNum : (row.left?.lineNum ? 'diff-line-old-' + row.left?.lineNum : null)"
+                          [attr.data-line-number]="row.right?.lineNum || row.left?.lineNum"
+                          [class.bg-indigo-500-25]="isTargetLine(row.right?.lineNum, row.left?.lineNum)"
+                          [class.ring-2]="isTargetLine(row.right?.lineNum, row.left?.lineNum)"
+                          [class.ring-indigo-400]="isTargetLine(row.right?.lineNum, row.left?.lineNum)"
+                          [class.flash-line-highlight]="isTargetLine(row.right?.lineNum, row.left?.lineNum)"
+                          class="grid grid-cols-2 divide-x divide-[var(--border-subtle)] text-[11px] leading-relaxed w-fit min-w-full">
                           
                           <!-- Left Side (Old/Base) -->
                           <div 
@@ -467,7 +504,22 @@ interface SplitDiffRow {
     .bg-amber-500-20 { background-color: rgba(245, 158, 11, 0.2); }
     .bg-sky-500-20 { background-color: rgba(14, 165, 233, 0.2); }
     .bg-purple-500-20 { background-color: rgba(168, 85, 247, 0.2); }
-    .bg-emerald-500-20 { background-color: rgba(16, 185, 129, 0.2); }
+    .bg-emerald-500-20 { background-color: rgba(168, 85, 247, 0.2); }
+
+    .bg-indigo-500-25 { background-color: rgba(99, 102, 241, 0.28) !important; }
+    @keyframes flashPulse {
+      0%, 100% {
+        background-color: rgba(99, 102, 241, 0.45);
+        box-shadow: 0 0 16px rgba(99, 102, 241, 0.7);
+      }
+      50% {
+        background-color: rgba(99, 102, 241, 0.15);
+        box-shadow: 0 0 6px rgba(99, 102, 241, 0.3);
+      }
+    }
+    .flash-line-highlight {
+      animation: flashPulse 1.2s ease-in-out 3;
+    }
   `]
 })
 export class ExplorerComponent {
@@ -514,10 +566,39 @@ export class ExplorerComponent {
   ) {
     effect(() => {
       const selected = this.state.selectedFile();
+      const targetLine = this.state.targetDiffLineNumber();
       if (selected) {
         this.loadDiff(selected);
       }
+      if (targetLine) {
+        this.scrollToTargetLine();
+      }
     });
+  }
+
+  public isTargetLine(newLine?: number, oldLine?: number): boolean {
+    const target = this.state.targetDiffLineNumber();
+    if (!target) return false;
+    return target === newLine || target === oldLine;
+  }
+
+  public scrollToTargetLine(): void {
+    const targetLine = this.state.targetDiffLineNumber();
+    if (!targetLine) return;
+
+    setTimeout(() => {
+      const el = document.getElementById(`diff-line-new-${targetLine}`) || 
+                 document.getElementById(`diff-line-old-${targetLine}`) ||
+                 document.querySelector(`[data-line-number="${targetLine}"]`);
+
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        el.classList.add('flash-line-highlight');
+        setTimeout(() => {
+          el.classList.remove('flash-line-highlight');
+        }, 3600);
+      }
+    }, 120);
   }
 
   public onSelectFile(file: ChangedFile): void {
@@ -534,6 +615,7 @@ export class ExplorerComponent {
       this.parseDiff(this.diffCache.get(cacheKey)!);
       this.isLoadingDiff.set(false);
       this.cdr.markForCheck();
+      this.scrollToTargetLine();
       return;
     }
 
@@ -552,6 +634,7 @@ export class ExplorerComponent {
       if (currentReq === this.activeRequestId) {
         this.diffCache.set(cacheKey, res.diff);
         this.parseDiff(res.diff);
+        this.scrollToTargetLine();
       }
     } catch {
       if (currentReq === this.activeRequestId) {

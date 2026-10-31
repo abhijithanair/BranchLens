@@ -15,6 +15,7 @@ export class StateService {
   public currentComparison = signal<BranchComparison | null>(null);
   public selectedFile = signal<ChangedFile | null>(null);
   public selectedNode = signal<DependencyNode | null>(null);
+  public targetDiffLineNumber = signal<number | null>(null);
   public activeWorkspace = signal<WorkspaceTab>('overview');
   public comparisonMode = signal<ComparisonMode>('BranchMergeBase');
   public baseBranch = signal<string>('main');
@@ -140,11 +141,22 @@ export class StateService {
 
   public selectFile(file: ChangedFile | null): void {
     this.selectedFile.set(file);
+    this.targetDiffLineNumber.set(null);
     if (file) {
       // Find corresponding node
       const node = this.currentComparison()?.graphNodes.find(n => n.filePath === file.path);
       this.selectedNode.set(node || null);
     }
+  }
+
+  public navigateToDiffLine(file: ChangedFile, lineNumber: number | null): void {
+    this.selectedFile.set(file);
+    this.targetDiffLineNumber.set(lineNumber);
+    if (file) {
+      const node = this.currentComparison()?.graphNodes.find(n => n.filePath === file.path);
+      this.selectedNode.set(node || null);
+    }
+    this.setWorkspace('explorer');
   }
 
   public selectNode(node: DependencyNode | null): void {

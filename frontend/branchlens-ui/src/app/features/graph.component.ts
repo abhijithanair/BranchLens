@@ -197,27 +197,49 @@ export interface HoveredEdgeInfo {
         <!-- Cytoscape Canvas Container -->
         <div #cyContainer class="w-full h-full flex-1"></div>
 
-        <!-- Floating Connection Hover Card (Tooltip) -->
+        <!-- Floating Connection Hover Card (Tooltip & Pinned Card) -->
         @if (hoveredEdge(); as hEdge) {
           <div 
             class="absolute z-30 pointer-events-none transition-all duration-75 ease-out"
             [style.left.px]="tooltipPos().x"
             [style.top.px]="tooltipPos().y">
             
-            <div class="w-96 rounded-xl bg-[var(--bg-surface-elevated)] border border-[var(--border-default)] shadow-2xl backdrop-blur-md p-3.5 text-xs text-[var(--text-primary)] space-y-2.5 pointer-events-auto">
+            <div 
+              (mouseenter)="onCardMouseEnter()"
+              (mouseleave)="onCardMouseLeave()"
+              class="w-96 rounded-xl bg-[var(--bg-surface-elevated)] border border-[var(--border-default)] shadow-2xl backdrop-blur-md p-3.5 text-xs text-[var(--text-primary)] space-y-2.5 pointer-events-auto ring-1 ring-white/10">
               
-              <!-- Card Header: Type Badge & AST Determinism -->
+              <!-- Card Header: Type Badge, AST Determinism & Pin / Close Button -->
               <div class="flex items-center justify-between">
-                <span class="px-2 py-0.5 rounded text-[10px] font-bold tracking-wide uppercase border"
-                  [ngClass]="getRelationshipBadgeClass(hEdge.relationshipType)">
-                  {{ hEdge.relationshipType }}
-                </span>
+                <div class="flex items-center space-x-1.5">
+                  <span class="px-2 py-0.5 rounded text-[10px] font-bold tracking-wide uppercase border"
+                    [ngClass]="getRelationshipBadgeClass(hEdge.relationshipType)">
+                    {{ hEdge.relationshipType }}
+                  </span>
+                  @if (isCardPinned()) {
+                    <span class="px-1.5 py-0.5 rounded text-[9px] font-medium bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 flex items-center space-x-0.5 shadow-sm">
+                      <span>📌 Pinned</span>
+                    </span>
+                  }
+                </div>
 
-                <div class="flex items-center space-x-1 text-[10px] text-emerald-400 font-medium">
-                  <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-                    <polyline points="20 6 9 17 4 12"></polyline>
-                  </svg>
-                  <span>100% Deterministic AST</span>
+                <div class="flex items-center space-x-2">
+                  <div class="flex items-center space-x-1 text-[10px] text-emerald-400 font-medium">
+                    <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                      <polyline points="20 6 9 17 4 12"></polyline>
+                    </svg>
+                    <span>100% AST</span>
+                  </div>
+
+                  <button 
+                    (click)="deselectAll()"
+                    class="p-1 rounded hover:bg-[var(--bg-surface-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                    title="Close card (or click outside on canvas)">
+                    <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <line x1="18" y1="6" x2="6" y2="18"></line>
+                      <line x1="6" y1="6" x2="18" y2="18"></line>
+                    </svg>
+                  </button>
                 </div>
               </div>
 
@@ -251,7 +273,7 @@ export interface HoveredEdgeInfo {
                 <div class="flex items-center justify-between text-[10px] text-[var(--text-muted)]">
                   <span class="font-semibold uppercase tracking-wider">Connected Code in Source</span>
                   @if (hEdge.evidence?.lineNumber) {
-                    <span class="font-mono text-indigo-400">Line {{ hEdge.evidence?.lineNumber }}</span>
+                    <span class="font-mono text-indigo-400 font-bold bg-indigo-500/10 px-1.5 py-0.2 rounded border border-indigo-500/20">Line {{ hEdge.evidence?.lineNumber }}</span>
                   }
                 </div>
 
@@ -267,12 +289,12 @@ export interface HoveredEdgeInfo {
               <!-- Quick Action Button -->
               <button 
                 (click)="inspectEdgeInDiff(hEdge, 'source')"
-                class="w-full py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium text-xs flex items-center justify-center space-x-1.5 transition-colors shadow-sm cursor-pointer">
+                class="w-full py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs flex items-center justify-center space-x-1.5 transition-colors shadow-md cursor-pointer">
                 <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                   <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
                   <polyline points="14 2 14 8 20 8"></polyline>
                 </svg>
-                <span>Inspect in Diff Viewer</span>
+                <span>Inspect Line {{ hEdge.evidence?.lineNumber ? hEdge.evidence?.lineNumber : '' }} in Diff Viewer</span>
               </button>
 
             </div>
@@ -544,6 +566,10 @@ export class GraphComponent implements OnInit, OnDestroy {
   // Connection counters for currently focused node
   public incomingCount = signal<number>(0);
   public outgoingCount = signal<number>(0);
+
+  // Floating connection card persistence & hover state
+  public isCardPinned = signal<boolean>(false);
+  private hoverTimeout: any = null;
 
   public hoveredEdge = signal<HoveredEdgeInfo | null>(null);
   public tooltipPos = signal<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -847,10 +873,10 @@ export class GraphComponent implements OnInit, OnDestroy {
       this.handleEdgeMouseOut(edge);
     });
 
-    // Edge Tap (Click) Handler
+    // Edge Tap (Click) Handler: Pins the card in place!
     this.cy.on('tap', 'edge', (evt: EventObject) => {
       const edge = evt.target;
-      this.handleEdgeTap(edge);
+      this.handleEdgeTap(edge, evt);
     });
 
     // Canvas Background Click -> Deselect All
@@ -898,6 +924,11 @@ export class GraphComponent implements OnInit, OnDestroy {
   }
 
   public deselectAll(): void {
+    if (this.hoverTimeout) {
+      clearTimeout(this.hoverTimeout);
+      this.hoverTimeout = null;
+    }
+    this.isCardPinned.set(false);
     this.clearHighlight();
     this.state.selectNode(null);
     this.selectedEdge.set(null);
@@ -956,8 +987,14 @@ export class GraphComponent implements OnInit, OnDestroy {
   }
 
   private handleEdgeHover(edge: any, evt: EventObject): void {
-    // If a node is currently focused and selected, avoid overriding its incoming/outgoing colors
+    // If card is already pinned by a click, don't close or replace it
+    if (this.isCardPinned()) return;
     if (this.state.selectedNode()) return;
+
+    if (this.hoverTimeout) {
+      clearTimeout(this.hoverTimeout);
+      this.hoverTimeout = null;
+    }
 
     edge.addClass('edge-hovered');
     edge.source().addClass('connected-hover');
@@ -990,13 +1027,44 @@ export class GraphComponent implements OnInit, OnDestroy {
   }
 
   private handleEdgeMouseOut(edge: any): void {
-    edge.removeClass('edge-hovered');
-    edge.source().removeClass('connected-hover');
-    edge.target().removeClass('connected-hover');
-    this.hoveredEdge.set(null);
+    // If card is pinned by click, do NOT close it on mouseout
+    if (this.isCardPinned()) return;
+
+    // Grace period so user can smoothly move cursor into the hover card
+    this.hoverTimeout = setTimeout(() => {
+      if (!this.isCardPinned()) {
+        edge.removeClass('edge-hovered');
+        edge.source().removeClass('connected-hover');
+        edge.target().removeClass('connected-hover');
+        this.hoveredEdge.set(null);
+      }
+    }, 400);
   }
 
-  private handleEdgeTap(edge: any): void {
+  public onCardMouseEnter(): void {
+    if (this.hoverTimeout) {
+      clearTimeout(this.hoverTimeout);
+      this.hoverTimeout = null;
+    }
+  }
+
+  public onCardMouseLeave(): void {
+    if (!this.isCardPinned()) {
+      this.hoverTimeout = setTimeout(() => {
+        if (!this.isCardPinned()) {
+          this.hoveredEdge.set(null);
+          this.cy?.elements().removeClass('edge-hovered connected-hover');
+        }
+      }, 300);
+    }
+  }
+
+  private handleEdgeTap(edge: any, evt: EventObject): void {
+    if (this.hoverTimeout) {
+      clearTimeout(this.hoverTimeout);
+      this.hoverTimeout = null;
+    }
+
     const edgeModel: DependencyEdge = edge.data('edgeModel');
     if (!edgeModel) return;
 
@@ -1019,7 +1087,12 @@ export class GraphComponent implements OnInit, OnDestroy {
       targetFile
     };
 
-    this.selectedEdge.set(info);
+    // PIN THE CARD IN PLACE!
+    this.isCardPinned.set(true);
+    this.hoveredEdge.set(info);
+    this.updateTooltipPosition(evt);
+
+    this.selectedEdge.set(null);
     this.state.selectNode(null);
     this.highlightEdgeNeighborhood(edge);
   }
@@ -1213,9 +1286,9 @@ export class GraphComponent implements OnInit, OnDestroy {
   public inspectEdgeInDiff(edgeInfo: HoveredEdgeInfo, target: 'source' | 'target' = 'source'): void {
     const targetPath = target === 'source' ? edgeInfo.sourceId : edgeInfo.targetId;
     const file = this.state.currentComparison()?.changedFiles.find(f => f.path === targetPath);
+    const lineNum = target === 'source' ? (edgeInfo.evidence?.lineNumber || null) : null;
     if (file) {
-      this.state.selectFile(file);
-      this.state.setWorkspace('explorer');
+      this.state.navigateToDiffLine(file, lineNum);
     }
   }
 
