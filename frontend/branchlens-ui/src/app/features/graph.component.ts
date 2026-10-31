@@ -944,6 +944,7 @@ export class GraphComponent implements OnInit, OnDestroy {
     this.activeRouteStepIndex.set(-1);
     const ep = this.availableEndpoints().find(e => e.id === endpointId);
     if (ep) {
+      this.renderGraph();
       this.renderRouteMap(ep);
     } else {
       this.clearRouteMap();
@@ -1237,6 +1238,17 @@ export class GraphComponent implements OnInit, OnDestroy {
             'border-width': 2.5,
             'background-color': '#360914',
             'color': '#fff1f2'
+          }
+        },
+        // Unchanged / Base Repository File (Muted Slate / Dashed Border)
+        {
+          selector: 'node[changeStatus = "Unchanged"][nodeType = "File"]',
+          style: {
+            'border-color': '#475569',
+            'border-width': 2.0,
+            'border-style': 'dashed',
+            'background-color': '#0f172a',
+            'color': '#94a3b8'
           }
         },
         // Test Node (Rich solid purple)
@@ -1645,9 +1657,21 @@ export class GraphComponent implements OnInit, OnDestroy {
 
     const isBranchOnly = this.graphScope() === 'branch';
 
+    // In Route Map Mode, also include any unchanged files that participate as steps in the active endpoint route!
+    const activeRouteFilePaths = new Set<string>();
+    if (this.graphViewMode() === 'routemap') {
+      const ep = this.currentEndpoint();
+      if (ep) {
+        if (ep.controllerFilePath) activeRouteFilePaths.add(ep.controllerFilePath);
+        for (const call of this.getValidDownstreamCalls(ep)) {
+          if (call.targetFilePath) activeRouteFilePaths.add(call.targetFilePath);
+        }
+      }
+    }
+
     // 1. Identify which file nodes to include
     const fileNodes = isBranchOnly
-      ? comp.graphNodes.filter(n => n.nodeType === 'File' && n.changeStatus !== 'Unchanged')
+      ? comp.graphNodes.filter(n => n.nodeType === 'File' && (n.changeStatus !== 'Unchanged' || activeRouteFilePaths.has(n.filePath || n.id)))
       : comp.graphNodes.filter(n => n.nodeType === 'File');
 
     const includedFileIds = new Set(fileNodes.map(n => n.id));

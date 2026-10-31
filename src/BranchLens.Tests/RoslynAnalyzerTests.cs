@@ -99,6 +99,11 @@ public class RoslynAnalyzerTests
         dependsEdge.Should().NotBeNull();
         dependsEdge!.Evidence!.Reason.Should().NotBeNullOrWhiteSpace();
         dependsEdge.Evidence.CodeSnippet.Should().NotBeNullOrWhiteSpace();
+
+        // Check edges for OrderService
+        var orderServiceEdges = result.DiscoveredEdges.Where(e => e.SourceId.Contains("OrderService.cs")).ToList();
+        var targetFiles = orderServiceEdges.Select(e => e.TargetId).ToList();
+        targetFiles.Should().Contain(t => t.Contains("IOrderRepository.cs"));
     }
 
     [Fact]

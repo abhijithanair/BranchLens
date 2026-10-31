@@ -169,26 +169,7 @@ public class RepositoryService : IRepositoryService
         // Add Folder Nodes (compound containers)
         foreach (var folder in folders)
         {
-            var parts = folder.Split('/');
-            var currentPath = "";
-            for (int i = 0; i < parts.Length; i++)
-            {
-                var parent = string.IsNullOrEmpty(currentPath) ? null : $"folder:{currentPath}";
-                currentPath = string.IsNullOrEmpty(currentPath) ? parts[i] : $"{currentPath}/{parts[i]}";
-                var folderId = $"folder:{currentPath}";
-
-                if (nodes.All(n => n.Id != folderId))
-                {
-                    nodes.Add(new DependencyNode
-                    {
-                        Id = folderId,
-                        Label = parts[i],
-                        NodeType = GraphNodeType.Folder,
-                        ParentId = parent,
-                        ChangeStatus = FileChangeType.Unchanged
-                    });
-                }
-            }
+            EnsureFolderHierarchy(nodes, folder);
         }
 
         // Generate deterministic Test relationships (e.g. MyServiceTests.cs -> MyService.cs)
@@ -267,6 +248,7 @@ public class RepositoryService : IRepositoryService
                     if (nodes.All(n => n.Id != edge.TargetId))
                     {
                         var targetDir = Path.GetDirectoryName(edge.TargetId)?.Replace('\\', '/');
+                        EnsureFolderHierarchy(nodes, targetDir);
                         nodes.Add(new DependencyNode
                         {
                             Id = edge.TargetId,
@@ -276,6 +258,28 @@ public class RepositoryService : IRepositoryService
                             ParentId = !string.IsNullOrEmpty(targetDir) ? $"folder:{targetDir}" : null,
                             ChangeStatus = FileChangeType.Unchanged
                         });
+                    }
+                }
+
+                // Ensure all endpoint downstream target files and their folders exist in nodes
+                foreach (var ep in endpoints)
+                {
+                    foreach (var step in ep.DownstreamCalls)
+                    {
+                        if (!string.IsNullOrEmpty(step.TargetFilePath) && nodes.All(n => n.Id != step.TargetFilePath))
+                        {
+                            var targetDir = Path.GetDirectoryName(step.TargetFilePath)?.Replace('\\', '/');
+                            EnsureFolderHierarchy(nodes, targetDir);
+                            nodes.Add(new DependencyNode
+                            {
+                                Id = step.TargetFilePath,
+                                Label = Path.GetFileName(step.TargetFilePath),
+                                NodeType = GraphNodeType.File,
+                                FilePath = step.TargetFilePath,
+                                ParentId = !string.IsNullOrEmpty(targetDir) ? $"folder:{targetDir}" : null,
+                                ChangeStatus = FileChangeType.Unchanged
+                            });
+                        }
                     }
                 }
             }
@@ -333,5 +337,30 @@ public class RepositoryService : IRepositoryService
             CoverageReport = coverageReport,
             AnalyzedAt = DateTime.UtcNow
         };
+    }
+
+    private static void EnsureFolderHierarchy(List<DependencyNode> nodes, string? dir)
+    {
+        if (string.IsNullOrEmpty(dir)) return;
+        var parts = dir.Split('/');
+        var currentPath = "";
+        for (int i = 0; i < parts.Length; i++)
+        {
+            var parent = string.IsNullOrEmpty(currentPath) ? null : $"folder:{currentPath}";
+            currentPath = string.IsNullOrEmpty(currentPath) ? parts[i] : $"{currentPath}/{parts[i]}";
+            var folderId = $"folder:{currentPath}";
+
+            if (nodes.All(n => n.Id != folderId))
+            {
+                nodes.Add(new DependencyNode
+                {
+                    Id = folderId,
+                    Label = parts[i],
+                    NodeType = GraphNodeType.Folder,
+                    ParentId = parent,
+                    ChangeStatus = FileChangeType.Unchanged
+                });
+            }
+        }
     }
 }
