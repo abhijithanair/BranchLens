@@ -1,0 +1,45 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <ProjectReference Include="..\BranchLens.Api\BranchLens.Api.csproj" />
+    <ProjectReference Include="..\BranchLens.Application\BranchLens.Application.csproj" />
+    <ProjectReference Include="..\BranchLens.Infrastructure\BranchLens.Infrastructure.csproj" />
+    <ProjectReference Include="..\BranchLens.Domain\BranchLens.Domain.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4314.35" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <ApplicationIcon>app.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Resource Include="app.ico" />
+    <Resource Include="branchlens-icon.png" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <FrontendDistFiles Include="..\..\frontend\branchlens-ui\dist\branchlens-ui\browser\**\*.*" />
+  </ItemGroup>
+
+  <!-- Prevent Visual Studio file lock errors by terminating running desktop instance before rebuild -->
+  <Target Name="KillRunningBranchLens" BeforeTargets="BeforeBuild">
+    <Exec Command="cmd /c &quot;taskkill /F /IM BranchLens.Desktop.exe 2&gt;nul || exit /b 0&quot;" ContinueOnError="true" IgnoreExitCode="true" />
+  </Target>
+
+  <Target Name="CopyFrontendDist" AfterTargets="Build" Condition="Exists('..\..\frontend\branchlens-ui\dist\branchlens-ui\browser')">
+    <Copy SourceFiles="@(FrontendDistFiles)" DestinationFolder="$(OutDir)dist\browser\%(RecursiveDir)" SkipUnchangedFiles="true" />
+  </Target>
+
+  <Target Name="CopyFrontendDistOnPublish" AfterTargets="Publish" Condition="Exists('..\..\frontend\branchlens-ui\dist\branchlens-ui\browser')">
+    <Copy SourceFiles="@(FrontendDistFiles)" DestinationFolder="$(PublishDir)dist\browser\%(RecursiveDir)" SkipUnchangedFiles="true" />
+  </Target>
+
+</Project>

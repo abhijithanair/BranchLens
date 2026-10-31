@@ -1,0 +1,669 @@
+import { Component, computed, signal, effect, ChangeDetectorRef } from '@angular/core';
+import { CommonModule } from '@angular/common';
+import { FormsModule } from '@angular/forms';
+import { StateService } from '../core/services/state.service';
+import { ChangedFile, CodeSymbol } from '../core/models/models';
+import { ApiService } from '../core/services/api.service';
+
+type FilterType = 'All' | 'Uncovered' | 'Modified' | 'Added' | 'Deleted' | 'Tests' | 'Uncommitted';
+type ViewMode = 'unified' | 'split';
+
+interface DiffLine {
+  type: 'add' | 'delete' | 'context' | 'header';
+  oldLineNumber?: number;
+  newLineNumber?: number;
+  content: string;
+}
+
+interface SplitDiffRow {
+  left?: { lineNum: number; content: string; type: 'delete' | 'context' };
+  right?: { lineNum: number; content: string; type: 'add' | 'context' };
+  isHeader?: boolean;
+  headerContent?: string;
+}
+
+@Component({
+  selector: 'app-explorer',
+  standalone: true,
+  imports: [CommonModule, FormsModule],
+  template: `
+    <div class="h-full w-full flex bg-[var(--bg-canvas)] overflow-hidden select-none">
+      
+      <!-- Left Panel: File List & Filters -->
+      <div class="w-80 md:w-88 h-full flex flex-col border-r border-[var(--border-subtle)] bg-[var(--bg-surface)] shrink-0">
+        
+        <!-- Search & Filter Controls -->
+        <div class="p-3 border-b border-[var(--border-subtle)] space-y-2.5">
+          <!-- Search Input -->
+          <div class="relative">
+            <svg class="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-[var(--text-muted)]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="11" cy="11" r="8"></circle>
+              <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+            </svg>
+            <input 
+              type="text"
+              [(ngModel)]="searchQuery"
+              placeholder="Filter changed files..."
+              class="w-full pl-8 pr-3 py-1.5 rounded-md bg-[var(--bg-canvas)] border border-[var(--border-subtle)] focus:border-indigo-500 text-xs text-[var(--text-primary)] placeholder-[var(--text-muted)] outline-none transition-colors font-mono" />
+          </div>
+
+          <!-- Status Filter Tabs -->
+          <div class="flex items-center space-x-1 overflow-x-auto pb-0.5 text-[11px]">
+            @for (f of filters; track f) {
+              <button 
+                (click)="activeFilter.set(f)"
+                [class.bg-indigo-600]="activeFilter() === f"
+                [class.text-white]="activeFilter() === f"
+                [class.bg-[var(--bg-canvas)]]="activeFilter() !== f"
+                [class.text-[var(--text-secondary)]]="activeFilter() !== f"
+                class="px-2 py-0.5 rounded text-[10px] font-medium border border-[var(--border-subtle)] transition-all whitespace-nowrap">
+                {{ f }}
+              </button>
+            }
+          </div>
+        </div>
+
+        <!-- File List Items -->
+        <div class="flex-1 overflow-y-auto divide-y divide-[var(--border-subtle)] select-text">
+          @for (file of filteredFiles(); track file.path) {
+            <button 
+              (click)="onSelectFile(file)"
+              [class.bg-[var(--bg-surface-elevated)]]="state.selectedFile()?.path === file.path"
+              [class.border-l-2]="state.selectedFile()?.path === file.path"
+              [class.border-indigo-500]="state.selectedFile()?.path === file.path"
+              class="w-full text-left p-3 hover:bg-[var(--bg-surface-hover)] transition-colors flex items-start space-x-2.5 group cursor-pointer">
+              
+              <!-- Status Icon Badge -->
+              <span 
+                [class.bg-emerald-500-15]="file.status === 'Added'"
+                [class.text-emerald-400]="file.status === 'Added'"
+                [class.bg-amber-500-15]="file.status === 'Modified'"
+                [class.text-amber-400]="file.status === 'Modified'"
+                [class.bg-rose-500-15]="file.status === 'Deleted'"
+                [class.text-rose-400]="file.status === 'Deleted'"
+                [class.bg-sky-500-15]="file.status === 'Renamed'"
+                [class.text-sky-400]="file.status === 'Renamed'"
+                class="w-5 h-5 rounded text-[10px] font-bold flex items-center justify-center shrink-0 border border-current/20 mt-0.5">
+                {{ file.status[0] }}
+              </span>
+
+              <div class="flex-1 min-w-0">
+                <div class="flex items-center justify-between mb-0.5">
+                  <span class="font-medium text-xs text-[var(--text-primary)] group-hover:text-indigo-400 transition-colors truncate">
+                    {{ getFileName(file.path) }}
+                  </span>
+                  
+                  <!-- Lines +/- badge -->
+                  <div class="flex items-center space-x-1 text-[10px] font-mono shrink-0 ml-1">
+                    @if (file.linesAdded > 0) {
+                      <span class="text-emerald-400">+{{ file.linesAdded }}</span>
+                    }
+                    @if (file.linesDeleted > 0) {
+                      <span class="text-rose-400">-{{ file.linesDeleted }}</span>
+                    }
+                  </div>
+                </div>
+
+                <div class="text-[10px] text-[var(--text-muted)] truncate font-mono">
+                  {{ getDirectory(file.path) }}
+                </div>
+
+                <!-- Badges -->
+                <div class="flex items-center space-x-1.5 mt-1.5">
+                  @if (file.isReviewed) {
+                    <span class="px-1.5 py-0.2 rounded text-[9px] bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-medium flex items-center space-x-0.5">
+                      <svg class="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3">
+                        <polyline points="20 6 9 17 4 12"></polyline>
+                      </svg>
+                      <span>Reviewed</span>
+                    </span>
+                  }
+                  @if (file.isTestFile) {
+                    <span class="px-1.5 py-0.2 rounded text-[9px] bg-purple-500/15 text-purple-400 border border-purple-500/20 font-medium">
+                      Test
+                    </span>
+                  } @else if (file.coverage) {
+                    @if (file.coverage.coveragePercentage >= 100) {
+                      <span class="px-1.5 py-0.2 rounded text-[9px] bg-emerald-500/15 text-emerald-400 border border-emerald-500/20 font-medium">
+                        100% Tested
+                      </span>
+                    } @else if (file.coverage.coveragePercentage > 0) {
+                      <span class="px-1.5 py-0.2 rounded text-[9px] bg-amber-500/15 text-amber-400 border border-amber-500/20 font-medium">
+                        {{ file.coverage.coveragePercentage }}% Covered
+                      </span>
+                    } @else {
+                      <span class="px-1.5 py-0.2 rounded text-[9px] bg-rose-500/15 text-rose-400 border border-rose-500/20 font-medium">
+                        Uncovered
+                      </span>
+                    }
+                  } @else if (file.hasTests) {
+                    <span class="px-1.5 py-0.2 rounded text-[9px] bg-indigo-500/15 text-indigo-400 border border-indigo-500/20 font-medium">
+                      Covered
+                    </span>
+                  }
+                  @if (file.isUncommitted) {
+                    <span class="px-1.5 py-0.2 rounded text-[9px] bg-amber-500/15 text-amber-400 border border-amber-500/20 font-medium">
+                      Uncommitted
+                    </span>
+                  }
+                </div>
+              </div>
+
+            </button>
+          } @empty {
+            <div class="p-6 text-center text-xs space-y-3">
+              <div class="text-[var(--text-muted)]">No changes found between selected branches.</div>
+              @if (state.currentComparison(); as comp) {
+                <div class="p-3 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-secondary)] space-y-2">
+                  <div>Did you mean to compare the feature branch against base?</div>
+                  <button 
+                    (click)="state.swapBranches()"
+                    class="px-2.5 py-1 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-medium text-xs transition-colors flex items-center justify-center space-x-1.5 mx-auto">
+                    <span>Swap to {{ comp.targetRef }} ← {{ comp.baseRef }}</span>
+                  </button>
+                </div>
+              }
+            </div>
+          }
+        </div>
+
+      </div>
+
+      <!-- Right Panel: Diff Viewer & Symbol Outline -->
+      <div class="flex-1 h-full flex flex-col bg-[var(--bg-canvas)] overflow-hidden">
+        @if (state.selectedFile(); as file) {
+          
+          <!-- File Details Toolbar -->
+          <div class="h-12 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 flex items-center justify-between shrink-0">
+            <div class="flex items-center space-x-3 truncate">
+              <span class="font-mono text-xs font-semibold text-[var(--text-primary)] truncate">
+                {{ file.path }}
+              </span>
+              <span class="px-2 py-0.5 rounded text-[10px] font-medium"
+                [class.bg-emerald-500-15]="file.status === 'Added'"
+                [class.text-emerald-400]="file.status === 'Added'"
+                [class.bg-amber-500-15]="file.status === 'Modified'"
+                [class.text-amber-400]="file.status === 'Modified'"
+                [class.bg-rose-500-15]="file.status === 'Deleted'"
+                [class.text-rose-400]="file.status === 'Deleted'">
+                {{ file.status }}
+              </span>
+
+              <div class="hidden sm:flex items-center space-x-2 text-[11px] font-mono text-[var(--text-muted)] pl-2 border-l border-[var(--border-subtle)]">
+                <span class="text-emerald-400">+{{ file.linesAdded }}</span>
+                <span class="text-rose-400">-{{ file.linesDeleted }}</span>
+              </div>
+
+              @if (file.coverage) {
+                <span class="hidden md:inline-flex px-2 py-0.5 rounded text-[10px] font-mono font-bold border"
+                  [class.bg-emerald-500-15]="file.coverage.coveragePercentage >= 70"
+                  [class.text-emerald-400]="file.coverage.coveragePercentage >= 70"
+                  [class.border-emerald-500-30]="file.coverage.coveragePercentage >= 70"
+                  [class.bg-rose-500-15]="file.coverage.coveragePercentage < 40"
+                  [class.text-rose-400]="file.coverage.coveragePercentage < 40"
+                  [class.border-rose-500-30]="file.coverage.coveragePercentage < 40">
+                  {{ file.coverage.coveragePercentage }}% Test Coverage
+                </span>
+              }
+            </div>
+
+            <!-- View Modes & Actions -->
+            <div class="flex items-center space-x-2">
+              
+              <!-- Split / Unified Toggle -->
+              <div class="flex items-center bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded p-0.5 text-xs">
+                <button 
+                  (click)="viewMode.set('unified')"
+                  [class.bg-[var(--bg-surface-elevated)]]="viewMode() === 'unified'"
+                  [class.text-white]="viewMode() === 'unified'"
+                  [class.text-[var(--text-muted)]]="viewMode() !== 'unified'"
+                  class="px-2 py-0.5 rounded text-[11px] font-medium transition-colors">
+                  Unified
+                </button>
+                <button 
+                  (click)="viewMode.set('split')"
+                  [class.bg-[var(--bg-surface-elevated)]]="viewMode() === 'split'"
+                  [class.text-white]="viewMode() === 'split'"
+                  [class.text-[var(--text-muted)]]="viewMode() !== 'split'"
+                  class="px-2 py-0.5 rounded text-[11px] font-medium transition-colors">
+                  Split
+                </button>
+              </div>
+
+              <!-- Toggle Reviewed -->
+              <button 
+                (click)="state.toggleFileReviewed(file.path)"
+                [class.bg-emerald-600]="file.isReviewed"
+                [class.text-white]="file.isReviewed"
+                [class.bg-[var(--bg-canvas)]]="!file.isReviewed"
+                [class.text-[var(--text-secondary)]]="!file.isReviewed"
+                class="px-2.5 py-1 rounded border border-[var(--border-subtle)] text-xs font-medium flex items-center space-x-1.5 transition-colors">
+                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                  <polyline points="20 6 9 17 4 12"></polyline>
+                </svg>
+                <span>{{ file.isReviewed ? 'Reviewed' : 'Mark Reviewed' }}</span>
+              </button>
+
+              <!-- Focus in Graph -->
+              <button 
+                (click)="state.setWorkspace('graph')"
+                title="Focus node in Dependency Graph"
+                class="px-2.5 py-1 rounded bg-[var(--bg-canvas)] hover:bg-[var(--bg-surface-elevated)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] flex items-center space-x-1.5 transition-colors">
+                <svg class="w-3.5 h-3.5 text-indigo-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <circle cx="18" cy="5" r="3"></circle>
+                  <circle cx="6" cy="12" r="3"></circle>
+                  <circle cx="18" cy="19" r="3"></circle>
+                  <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line>
+                </svg>
+                <span class="hidden md:inline">Graph</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Main Diff Body + Symbols Outline Drawer -->
+          <div class="flex-1 flex overflow-hidden">
+            
+            <!-- Code Diff View -->
+            <div class="flex-1 overflow-auto bg-[var(--bg-surface)] font-mono text-xs select-text">
+              @if (isLoadingDiff()) {
+                <div class="flex items-center justify-center h-full text-[var(--text-muted)] space-x-2">
+                  <div class="w-4 h-4 border-2 border-indigo-500 border-t-transparent rounded-full animate-spin"></div>
+                  <span>Loading diff...</span>
+                </div>
+              } @else if (diffLines().length > 0) {
+                
+                @if (viewMode() === 'unified') {
+                  <!-- UNIFIED DIFF VIEW: Single horizontal scroll container with sticky gutters -->
+                  <div class="w-fit min-w-full divide-y divide-white/5">
+                    @for (line of diffLines(); track $index) {
+                      @if (line.type === 'header') {
+                        <div class="sticky left-0 bg-indigo-950/60 text-indigo-300 font-semibold px-4 py-1.5 text-[11px] border-y border-indigo-500/20 backdrop-blur-sm z-20 w-full min-w-full">
+                          {{ line.content }}
+                        </div>
+                      } @else {
+                        <div 
+                          [class.bg-emerald-500-10]="line.type === 'add'"
+                          [class.bg-rose-500-10]="line.type === 'delete'"
+                          class="flex items-center hover:bg-white/[0.03] transition-colors leading-relaxed w-fit min-w-full">
+                          
+                          <!-- Gutter Sticky on Left -->
+                          <div class="sticky left-0 flex items-center bg-[var(--bg-surface)] shrink-0 z-10 border-r border-[var(--border-subtle)] select-none">
+                            <div class="w-3.5 flex items-center justify-center">
+                              @if (line.newLineNumber && isLineCovered(line.newLineNumber)) {
+                                <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" title="Tested: Line covered by automated test fixture"></span>
+                              } @else if (line.newLineNumber && isLineUncovered(line.newLineNumber)) {
+                                <span class="w-1.5 h-1.5 rounded-full bg-rose-400 shrink-0" title="Uncovered: No automated test covers this line"></span>
+                              }
+                            </div>
+                            <div class="w-11 text-right pr-2 py-0.5 text-[10px] text-[var(--text-muted)] font-mono">
+                              {{ line.oldLineNumber || '' }}
+                            </div>
+                            <div class="w-11 text-right pr-2 py-0.5 text-[10px] text-[var(--text-muted)] font-mono border-r border-[var(--border-subtle)]">
+                              {{ line.newLineNumber || '' }}
+                            </div>
+                            <div class="w-6 text-center text-xs font-bold"
+                              [class.text-emerald-400]="line.type === 'add'"
+                              [class.text-rose-400]="line.type === 'delete'"
+                              [class.text-[var(--text-muted)]]="line.type === 'context'">
+                              {{ line.type === 'add' ? '+' : line.type === 'delete' ? '-' : ' ' }}
+                            </div>
+                          </div>
+
+                          <!-- Code Line (Full text with whitespace-pre, no per-line scrollbar!) -->
+                          <div class="px-3 py-0.5 whitespace-pre text-[11px] select-text"
+                            [class.text-emerald-300]="line.type === 'add'"
+                            [class.text-rose-300]="line.type === 'delete'"
+                            [class.text-[var(--text-primary)]]="line.type === 'context'">
+                            {{ line.content }}
+                          </div>
+                        </div>
+                      }
+                    }
+                  </div>
+                } @else {
+                  <!-- SPLIT DIFF VIEW: Single horizontal scroll container -->
+                  <div class="w-fit min-w-full divide-y divide-white/5">
+                    @for (row of splitRows(); track $index) {
+                      @if (row.isHeader) {
+                        <div class="sticky left-0 bg-indigo-950/60 text-indigo-300 font-semibold px-4 py-1.5 text-[11px] border-y border-indigo-500/20 backdrop-blur-sm z-20 w-full min-w-full">
+                          {{ row.headerContent }}
+                        </div>
+                      } @else {
+                        <div class="grid grid-cols-2 divide-x divide-[var(--border-subtle)] text-[11px] leading-relaxed w-fit min-w-full">
+                          
+                          <!-- Left Side (Old/Base) -->
+                          <div 
+                            [class.bg-rose-500-10]="row.left?.type === 'delete'"
+                            class="flex items-center">
+                            <div class="w-12 text-right pr-2 py-0.5 text-[10px] text-[var(--text-muted)] select-none shrink-0 font-mono border-r border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+                              {{ row.left?.lineNum || '' }}
+                            </div>
+                            <div class="px-3 py-0.5 whitespace-pre text-[11px]"
+                              [class.text-rose-300]="row.left?.type === 'delete'"
+                              [class.text-[var(--text-primary)]]="row.left?.type === 'context'">
+                              {{ row.left?.content || '' }}
+                            </div>
+                          </div>
+
+                          <!-- Right Side (New/Target) -->
+                          <div 
+                            [class.bg-emerald-500-10]="row.right?.type === 'add'"
+                            class="flex items-center">
+                            <div class="w-12 text-right pr-2 py-0.5 text-[10px] text-[var(--text-muted)] select-none shrink-0 font-mono border-r border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+                              {{ row.right?.lineNum || '' }}
+                            </div>
+                            <div class="px-3 py-0.5 whitespace-pre text-[11px]"
+                              [class.text-emerald-300]="row.right?.type === 'add'"
+                              [class.text-[var(--text-primary)]]="row.right?.type === 'context'">
+                              {{ row.right?.content || '' }}
+                            </div>
+                          </div>
+
+                        </div>
+                      }
+                    }
+                  </div>
+                }
+
+              } @else {
+                <div class="p-8 text-center text-xs text-[var(--text-muted)]">
+                  No diff changes to show for this file.
+                </div>
+              }
+            </div>
+
+            <!-- Code Symbols Drawer (Roslyn Extracted) -->
+            @if (file.symbols && file.symbols.length > 0) {
+              <div class="w-64 h-full border-l border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 overflow-y-auto shrink-0 hidden lg:block">
+                <div class="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-2 flex items-center justify-between">
+                  <span>Code Symbols</span>
+                  <span class="text-[9px] px-1.5 py-0.2 rounded bg-indigo-500/20 text-indigo-400 font-mono">
+                    {{ file.symbols.length }}
+                  </span>
+                </div>
+
+                <div class="space-y-1">
+                  @for (sym of file.symbols; track sym.id) {
+                    <div 
+                      class="p-1.5 rounded hover:bg-[var(--bg-surface-elevated)] transition-colors text-xs flex items-center space-x-2 group">
+                      <span 
+                        [class.bg-amber-500-20]="sym.kind === 'Class'"
+                        [class.text-amber-400]="sym.kind === 'Class'"
+                        [class.bg-sky-500-20]="sym.kind === 'Interface'"
+                        [class.text-sky-400]="sym.kind === 'Interface'"
+                        [class.bg-purple-500-20]="sym.kind === 'Method'"
+                        [class.text-purple-400]="sym.kind === 'Method'"
+                        [class.bg-emerald-500-20]="sym.kind === 'Property'"
+                        [class.text-emerald-400]="sym.kind === 'Property'"
+                        class="w-4 h-4 rounded text-[9px] font-mono font-bold flex items-center justify-center shrink-0">
+                        {{ sym.kind[0] }}
+                      </span>
+                      <div class="truncate flex-1">
+                        <div class="text-[11px] font-mono text-[var(--text-primary)] truncate">
+                          {{ sym.name }}
+                        </div>
+                        @if (sym.signature) {
+                          <div class="text-[9px] text-[var(--text-muted)] truncate font-mono">
+                            {{ sym.signature }}
+                          </div>
+                        }
+                      </div>
+                    </div>
+                  }
+                </div>
+              </div>
+            }
+
+          </div>
+
+        } @else {
+          <div class="h-full flex flex-col items-center justify-center text-xs text-[var(--text-muted)] space-y-3 p-8 text-center">
+            @if (state.currentComparison()?.totalFilesChanged === 0) {
+              <div class="w-10 h-10 rounded-full bg-indigo-500/10 text-indigo-400 flex items-center justify-center mb-1">
+                <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <polyline points="17 1 21 5 17 9"></polyline>
+                  <path d="M3 11V9a4 4 0 0 1 4-4h14"></path>
+                  <polyline points="7 23 3 19 7 15"></polyline>
+                  <path d="M21 13v2a4 4 0 0 1-4 4H3"></path>
+                </svg>
+              </div>
+              <div class="font-semibold text-sm text-[var(--text-primary)]">Zero Differences Detected</div>
+              <p class="max-w-md text-xs text-[var(--text-muted)] leading-relaxed">
+                The branch <code class="text-emerald-400 font-mono">{{ state.targetBranch() }}</code> has no commits that aren't already included in <code class="text-indigo-400 font-mono">{{ state.baseBranch() }}</code>.
+              </p>
+              <button 
+                (click)="state.swapBranches()"
+                class="mt-2 px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium text-xs shadow-sm transition-all flex items-center space-x-1.5 cursor-pointer">
+                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <polyline points="17 1 21 5 17 9"></polyline>
+                  <path d="M3 11V9a4 4 0 0 1 4-4h14"></path>
+                  <polyline points="7 23 3 19 7 15"></polyline>
+                  <path d="M21 13v2a4 4 0 0 1-4 4H3"></path>
+                </svg>
+                <span>Swap Base & Compare Branches</span>
+              </button>
+            } @else {
+              <svg class="w-8 h-8 text-[var(--text-muted)] opacity-50" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                <polyline points="14 2 14 8 20 8"></polyline>
+              </svg>
+              <span>Select a file from the list to inspect its diff and symbols</span>
+            }
+          </div>
+        }
+      </div>
+
+    </div>
+  `,
+  styles: [`
+    .bg-emerald-500-15 { background-color: rgba(16, 185, 129, 0.15); }
+    .bg-amber-500-15 { background-color: rgba(245, 158, 11, 0.15); }
+    .bg-rose-500-15 { background-color: rgba(244, 63, 94, 0.15); }
+    .bg-sky-500-15 { background-color: rgba(14, 165, 233, 0.15); }
+
+    .bg-emerald-500-10 { background-color: rgba(16, 185, 129, 0.08); }
+    .bg-rose-500-10 { background-color: rgba(244, 63, 94, 0.08); }
+
+    .bg-amber-500-20 { background-color: rgba(245, 158, 11, 0.2); }
+    .bg-sky-500-20 { background-color: rgba(14, 165, 233, 0.2); }
+    .bg-purple-500-20 { background-color: rgba(168, 85, 247, 0.2); }
+    .bg-emerald-500-20 { background-color: rgba(16, 185, 129, 0.2); }
+  `]
+})
+export class ExplorerComponent {
+  public searchQuery = '';
+  public activeFilter = signal<FilterType>('All');
+  public filters: FilterType[] = ['All', 'Uncovered', 'Modified', 'Added', 'Deleted', 'Tests', 'Uncommitted'];
+  public viewMode = signal<ViewMode>('unified');
+  
+  // Reactive Signals for Diff
+  public isLoadingDiff = signal<boolean>(false);
+  public diffLines = signal<DiffLine[]>([]);
+  public splitRows = signal<SplitDiffRow[]>([]);
+
+  // Fast Memory Cache
+  private diffCache = new Map<string, string>();
+  private activeRequestId = 0;
+
+  public filteredFiles = computed(() => {
+    const comp = this.state.currentComparison();
+    if (!comp) return [];
+
+    let files = comp.changedFiles;
+    const q = this.searchQuery.trim().toLowerCase();
+    if (q) {
+      files = files.filter(f => f.path.toLowerCase().includes(q));
+    }
+
+    const filter = this.activeFilter();
+    switch (filter) {
+      case 'Uncovered': return files.filter(f => !f.isTestFile && ((f.coverage?.uncoveredLinesCount ?? 0) > 0 || !f.hasTests));
+      case 'Added': return files.filter(f => f.status === 'Added');
+      case 'Modified': return files.filter(f => f.status === 'Modified');
+      case 'Deleted': return files.filter(f => f.status === 'Deleted');
+      case 'Tests': return files.filter(f => f.isTestFile);
+      case 'Uncommitted': return files.filter(f => f.isUncommitted);
+      default: return files;
+    }
+  });
+
+  constructor(
+    public state: StateService,
+    private api: ApiService,
+    private cdr: ChangeDetectorRef
+  ) {
+    effect(() => {
+      const selected = this.state.selectedFile();
+      if (selected) {
+        this.loadDiff(selected);
+      }
+    });
+  }
+
+  public onSelectFile(file: ChangedFile): void {
+    this.state.selectFile(file);
+  }
+
+  public async loadDiff(file: ChangedFile): Promise<void> {
+    const repo = this.state.currentRepository();
+    const comp = this.state.currentComparison();
+    if (!repo || !comp) return;
+
+    const cacheKey = `${repo.path}:${file.path}:${comp.baseRef}:${comp.targetRef}:${file.isUncommitted}`;
+    if (this.diffCache.has(cacheKey)) {
+      this.parseDiff(this.diffCache.get(cacheKey)!);
+      this.isLoadingDiff.set(false);
+      this.cdr.markForCheck();
+      return;
+    }
+
+    const currentReq = ++this.activeRequestId;
+    this.isLoadingDiff.set(true);
+
+    try {
+      const res = await this.api.getFileDiff(
+        repo.path,
+        file.path,
+        comp.baseRef,
+        comp.targetRef,
+        file.isUncommitted
+      );
+
+      if (currentReq === this.activeRequestId) {
+        this.diffCache.set(cacheKey, res.diff);
+        this.parseDiff(res.diff);
+      }
+    } catch {
+      if (currentReq === this.activeRequestId) {
+        this.diffLines.set([]);
+        this.splitRows.set([]);
+      }
+    } finally {
+      if (currentReq === this.activeRequestId) {
+        this.isLoadingDiff.set(false);
+        this.cdr.markForCheck();
+      }
+    }
+  }
+
+  private parseDiff(rawDiff: string): void {
+    const lines: DiffLine[] = [];
+    const rows: SplitDiffRow[] = [];
+    if (!rawDiff) {
+      this.diffLines.set([]);
+      this.splitRows.set([]);
+      return;
+    }
+
+    const rawLines = rawDiff.split('\n');
+    let oldLine = 1;
+    let newLine = 1;
+
+    for (const raw of rawLines) {
+      if (raw.startsWith('@@')) {
+        const match = raw.match(/@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)/);
+        if (match) {
+          oldLine = parseInt(match[1], 10);
+          newLine = parseInt(match[2], 10);
+        }
+        lines.push({ type: 'header', content: raw });
+        rows.push({ isHeader: true, headerContent: raw });
+        continue;
+      }
+
+      // Skip Git metadata headers
+      if (
+        raw.startsWith('diff --git') ||
+        raw.startsWith('index ') ||
+        raw.startsWith('--- ') ||
+        raw.startsWith('+++ ') ||
+        raw.startsWith('new file mode') ||
+        raw.startsWith('deleted file mode') ||
+        raw.startsWith('similarity index') ||
+        raw.startsWith('rename from') ||
+        raw.startsWith('rename to')
+      ) {
+        continue;
+      }
+
+      if (raw.startsWith('+')) {
+        const text = raw.substring(1);
+        lines.push({
+          type: 'add',
+          newLineNumber: newLine++,
+          content: text
+        });
+        rows.push({
+          right: { lineNum: newLine - 1, content: text, type: 'add' }
+        });
+      } else if (raw.startsWith('-')) {
+        const text = raw.substring(1);
+        lines.push({
+          type: 'delete',
+          oldLineNumber: oldLine++,
+          content: text
+        });
+        rows.push({
+          left: { lineNum: oldLine - 1, content: text, type: 'delete' }
+        });
+      } else {
+        const text = raw.startsWith(' ') ? raw.substring(1) : raw;
+        lines.push({
+          type: 'context',
+          oldLineNumber: oldLine++,
+          newLineNumber: newLine++,
+          content: text
+        });
+        rows.push({
+          left: { lineNum: oldLine - 1, content: text, type: 'context' },
+          right: { lineNum: newLine - 1, content: text, type: 'context' }
+        });
+      }
+    }
+
+    this.diffLines.set(lines);
+    this.splitRows.set(rows);
+  }
+
+  public getFileName(path: string): string {
+    const parts = path.split('/');
+    return parts[parts.length - 1];
+  }
+
+  public getDirectory(path: string): string {
+    const parts = path.split('/');
+    return parts.length > 1 ? parts.slice(0, -1).join('/') : '';
+  }
+
+  public isLineCovered(lineNum?: number): boolean {
+    if (!lineNum) return false;
+    const file = this.state.selectedFile();
+    return file?.coverage?.coveredLineNumbers.includes(lineNum) ?? false;
+  }
+
+  public isLineUncovered(lineNum?: number): boolean {
+    if (!lineNum) return false;
+    const file = this.state.selectedFile();
+    return file?.coverage?.uncoveredLineNumbers.includes(lineNum) ?? false;
+  }
+}

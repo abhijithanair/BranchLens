@@ -1,0 +1,90 @@
+<div class="h-screen w-screen flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)] overflow-hidden select-none">
+  
+  <!-- Custom Borderless Titlebar -->
+  <app-titlebar />
+
+  <!-- Top Action Toolbar -->
+  <app-header-toolbar />
+
+  <!-- Main Body Workspace -->
+  <div class="flex-1 flex overflow-hidden relative">
+    
+    <!-- Left Navigation Rail -->
+    <app-sidebar />
+
+    <!-- Center Content Host -->
+    <main class="flex-1 h-full overflow-hidden relative">
+      
+      @if (state.activeWorkspace() === 'settings') {
+        <app-settings />
+      } @else if (!state.currentRepository()) {
+        <app-empty-state />
+      } @else {
+        
+        <!-- Active Workspace Tab -->
+        @switch (state.activeWorkspace()) {
+          @case ('overview') {
+            <app-overview />
+          }
+          @case ('explorer') {
+            <app-explorer />
+          }
+          @case ('graph') {
+            <app-graph />
+          }
+          @case ('groups') {
+            <app-groups />
+          }
+          @case ('insights') {
+            <app-insights />
+          }
+          @case ('review') {
+            <app-review />
+          }
+          @case ('coverage') {
+            <app-coverage />
+          }
+          @case ('settings') {
+            <app-settings />
+          }
+        }
+
+      }
+
+      <!-- Loading / Analyzing Overlay -->
+      @if (state.isLoading() || state.isComparing()) {
+        <div class="absolute inset-0 bg-[var(--bg-canvas)]/80 backdrop-blur-sm z-40 flex flex-col items-center justify-center space-y-3">
+          <div class="w-8 h-8 border-3 border-indigo-500 border-t-transparent rounded-full animate-spin"></div>
+          <div class="text-xs font-medium text-[var(--text-primary)]">
+            {{ state.isLoading() ? 'Opening repository and reading Git branches...' : 'Analyzing branch diff and computing dependency graph...' }}
+          </div>
+          <div class="text-[11px] text-[var(--text-muted)]">
+            Running local Git CLI operations...
+          </div>
+        </div>
+      }
+
+      <!-- Error Toast -->
+      @if (state.errorMessage(); as err) {
+        <div class="absolute bottom-4 right-4 z-50 p-3 rounded-lg bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs flex items-center space-x-2 shadow-xl max-w-md">
+          <svg class="w-4 h-4 text-rose-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="10"></circle>
+            <line x1="12" y1="8" x2="12" y2="12"></line>
+            <line x1="12" y1="16" x2="12.01" y2="16"></line>
+          </svg>
+          <span class="truncate">{{ err }}</span>
+          <button (click)="state.errorMessage.set(null)" class="text-rose-400 hover:text-white ml-2">✕</button>
+        </div>
+      }
+
+    </main>
+
+  </div>
+
+  <!-- Bottom Status Bar -->
+  <app-status-bar />
+
+  <!-- Command Palette (Ctrl+K) -->
+  <app-command-palette />
+
+</div>

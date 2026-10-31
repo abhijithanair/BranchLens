@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/BranchLens.Analysis/BranchLens.Analysis.csproj" />
+    <Project Path="src/BranchLens.Api/BranchLens.Api.csproj" />
+    <Project Path="src/BranchLens.Application/BranchLens.Application.csproj" />
+    <Project Path="src/BranchLens.Desktop/BranchLens.Desktop.csproj" />
+    <Project Path="src/BranchLens.Domain/BranchLens.Domain.csproj" />
+    <Project Path="src/BranchLens.Infrastructure/BranchLens.Infrastructure.csproj" />
+    <Project Path="src/BranchLens.Tests/BranchLens.Tests.csproj" />
+  </Folder>
+</Solution>

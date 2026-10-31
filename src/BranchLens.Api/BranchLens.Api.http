@@ -1,0 +1,6 @@
+@BranchLens.Api_HostAddress = http://localhost:5197
+
+GET {{BranchLens.Api_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###

@@ -1,0 +1,19 @@
+using BranchLens.Domain.Entities;
+
+namespace BranchLens.Domain.Interfaces;
+
+public record AnalysisResult(
+    List<DependencyEdge> DiscoveredEdges,
+    List<DependencyNode> SymbolNodes,
+    Dictionary<string, List<CodeSymbol>> FileSymbols
+);
+
+public interface ICodeAnalysisService
+{
+    Task<AnalysisResult> AnalyzeFilesAsync(
+        string repoPath,
+        IReadOnlyList<ChangedFile> changedFiles,
+        string baseRef,
+        string targetRef,
+        CancellationToken ct = default);
+}

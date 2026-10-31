@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <ItemGroup>
+    <ProjectReference Include="..\BranchLens.Application\BranchLens.Application.csproj" />
+    <ProjectReference Include="..\BranchLens.Infrastructure\BranchLens.Infrastructure.csproj" />
+    <ProjectReference Include="..\BranchLens.Analysis\BranchLens.Analysis.csproj" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+</Project>

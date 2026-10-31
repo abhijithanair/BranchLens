@@ -1,0 +1,21 @@
+# .NET
+bin/
+obj/
+*.user
+*.suo
+.vs/
+
+# Node & Frontend
+node_modules/
+dist/
+.angular/
+npm-debug.log*
+
+# SQLite & Local Cache
+*.db
+*.db-journal
+WebView2Cache/
+
+# Installer output
+installer/Output/
+*.iss.bak

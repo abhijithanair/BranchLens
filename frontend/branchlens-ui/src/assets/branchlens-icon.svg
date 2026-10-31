@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="blGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#6366f1" />
+      <stop offset="50%" stop-color="#8b5cf6" />
+      <stop offset="100%" stop-color="#06b6d4" />
+    </linearGradient>
+    <linearGradient id="borderGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#3b4866" />
+      <stop offset="100%" stop-color="#1e2436" />
+    </linearGradient>
+  </defs>
+  <rect x="40" y="40" width="432" height="432" rx="120" fill="#0B0D13" stroke="url(#borderGrad)" stroke-width="8" />
+  <text x="50%" y="54%" text-anchor="middle" dominant-baseline="central" fill="url(#blGrad)" font-family="Segoe UI, -apple-system, sans-serif" font-weight="700" font-size="290">B</text>
+</svg>

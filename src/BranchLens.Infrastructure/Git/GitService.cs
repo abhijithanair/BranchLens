@@ -1,0 +1,317 @@
+using System.Globalization;
+using BranchLens.Domain.Entities;
+using BranchLens.Domain.Enums;
+using BranchLens.Domain.Interfaces;
+
+namespace BranchLens.Infrastructure.Git;
+
+public class GitService : IGitService
+{
+    private readonly IGitCliRunner _gitRunner;
+
+    public GitService(IGitCliRunner gitRunner)
+    {
+        _gitRunner = gitRunner;
+    }
+
+    public async Task<bool> IsGitRepositoryAsync(string path, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path))
+            return false;
+
+        var result = await _gitRunner.RunAsync(path, "rev-parse --is-inside-work-tree", ct);
+        return result.Success && result.StandardOutput.Trim().Equals("true", StringComparison.OrdinalIgnoreCase);
+    }
+
+    public async Task<string> GetCurrentBranchAsync(string repoPath, CancellationToken ct = default)
+    {
+        var result = await _gitRunner.RunAsync(repoPath, "branch --show-current", ct);
+        if (result.Success && !string.IsNullOrWhiteSpace(result.StandardOutput))
+            return result.StandardOutput.Trim();
+
+        // Fallback for detached HEAD
+        var detached = await _gitRunner.RunAsync(repoPath, "rev-parse --short HEAD", ct);
+        return detached.Success ? $"detached ({detached.StandardOutput.Trim()})" : "HEAD";
+    }
+
+    public async Task<IReadOnlyList<Branch>> GetBranchesAsync(string repoPath, CancellationToken ct = default)
+    {
+        var branches = new List<Branch>();
+        var result = await _gitRunner.RunAsync(repoPath, "branch -a --format=\"%(refname:short)|%(upstream:short)|%(HEAD)|%(objectname:short)\"", ct);
+
+        if (!result.Success || string.IsNullOrWhiteSpace(result.StandardOutput))
+            return branches;
+
+        var lines = result.StandardOutput.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+        foreach (var rawLine in lines)
+        {
+            var line = rawLine.Trim().Trim('"');
+            var parts = line.Split('|');
+            if (parts.Length < 4) continue;
+
+            var fullName = parts[0].Trim();
+            var upstream = string.IsNullOrWhiteSpace(parts[1]) ? null : parts[1].Trim();
+            var isCurrent = parts[2].Trim() == "*";
+            var tipSha = parts[3].Trim();
+
+            // Ignore symbolic HEAD pointers like origin/HEAD
+            if (fullName.EndsWith("/HEAD", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            // Only branches explicitly prefixed with origin/ or remotes/ are remote branches.
+            // Local branches like feature/ai-payment-pipeline must retain their full name.
+            var isRemote = fullName.StartsWith("origin/", StringComparison.OrdinalIgnoreCase) ||
+                           fullName.StartsWith("remotes/", StringComparison.OrdinalIgnoreCase);
+
+            var shortName = fullName;
+            if (isRemote)
+            {
+                if (shortName.StartsWith("remotes/origin/", StringComparison.OrdinalIgnoreCase))
+                    shortName = shortName["remotes/origin/".Length..];
+                else if (shortName.StartsWith("remotes/", StringComparison.OrdinalIgnoreCase))
+                    shortName = shortName["remotes/".Length..];
+                else if (shortName.StartsWith("origin/", StringComparison.OrdinalIgnoreCase))
+                    shortName = shortName["origin/".Length..];
+            }
+
+            branches.Add(new Branch
+            {
+                Name = fullName,
+                ShortName = shortName,
+                IsRemote = isRemote,
+                IsCurrent = isCurrent,
+                Upstream = upstream,
+                TipSha = tipSha
+            });
+        }
+
+        // Deduplicate and order (current first, then local, then remote)
+        return branches
+            .OrderByDescending(b => b.IsCurrent)
+            .ThenBy(b => b.IsRemote)
+            .ThenBy(b => b.ShortName)
+            .ToList();
+    }
+
+    public async Task<(bool IsClean, int UncommittedCount)> GetWorkingTreeStatusAsync(string repoPath, CancellationToken ct = default)
+    {
+        var result = await _gitRunner.RunAsync(repoPath, "status --porcelain=v1", ct);
+        if (!result.Success)
+            return (true, 0);
+
+        var lines = result.StandardOutput.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+        return (lines.Length == 0, lines.Length);
+    }
+
+    public async Task<string?> GetMergeBaseAsync(string repoPath, string baseRef, string targetRef, CancellationToken ct = default)
+    {
+        var result = await _gitRunner.RunAsync(repoPath, $"merge-base \"{baseRef}\" \"{targetRef}\"", ct);
+        return result.Success && !string.IsNullOrWhiteSpace(result.StandardOutput)
+            ? result.StandardOutput.Trim()
+            : null;
+    }
+
+    public async Task<(int Ahead, int Behind)> GetAheadBehindAsync(string repoPath, string baseRef, string targetRef, CancellationToken ct = default)
+    {
+        var result = await _gitRunner.RunAsync(repoPath, $"rev-list --left-right --count \"{baseRef}...{targetRef}\"", ct);
+        if (!result.Success || string.IsNullOrWhiteSpace(result.StandardOutput))
+            return (0, 0);
+
+        var parts = result.StandardOutput.Trim().Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length == 2 && int.TryParse(parts[0], out var behind) && int.TryParse(parts[1], out var ahead))
+        {
+            return (ahead, behind);
+        }
+
+        return (0, 0);
+    }
+
+    public async Task<IReadOnlyList<CommitInfo>> GetCommitsAsync(string repoPath, string fromRef, string toRef, int maxCount = 50, CancellationToken ct = default)
+    {
+        var commits = new List<CommitInfo>();
+        var range = string.IsNullOrWhiteSpace(fromRef) ? $"-n {maxCount} \"{toRef}\"" : $"-n {maxCount} \"{fromRef}..{toRef}\"";
+        var result = await _gitRunner.RunAsync(repoPath, $"log {range} --pretty=format:\"%H|%h|%s|%an|%cI\"", ct);
+
+        if (!result.Success || string.IsNullOrWhiteSpace(result.StandardOutput))
+            return commits;
+
+        var lines = result.StandardOutput.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+        foreach (var rawLine in lines)
+        {
+            var parts = rawLine.Trim().Trim('"').Split('|');
+            if (parts.Length < 5) continue;
+
+            DateTime.TryParse(parts[4].Trim(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var date);
+
+            commits.Add(new CommitInfo
+            {
+                Sha = parts[0].Trim(),
+                ShortSha = parts[1].Trim(),
+                Message = parts[2].Trim(),
+                Author = parts[3].Trim(),
+                Date = date
+            });
+        }
+
+        return commits;
+    }
+
+    public async Task<IReadOnlyList<ChangedFile>> CompareBranchesAsync(string repoPath, string baseRef, string targetRef, ComparisonMode mode, CancellationToken ct = default)
+    {
+        var changedFiles = new List<ChangedFile>();
+
+        if (mode == ComparisonMode.WorkingTree)
+        {
+            // Diff against HEAD + untracked files
+            var numStatResult = await _gitRunner.RunAsync(repoPath, "diff --numstat HEAD", ct);
+            var numStats = GitDiffParser.ParseNumStat(numStatResult.StandardOutput);
+
+            var statusResult = await _gitRunner.RunAsync(repoPath, "status --porcelain=v1", ct);
+            var porcelainFiles = GitDiffParser.ParsePorcelainStatus(statusResult.StandardOutput);
+
+            foreach (var file in porcelainFiles)
+            {
+                if (numStats.TryGetValue(file.Path, out var stats))
+                {
+                    file.LinesAdded = stats.Added;
+                    file.LinesDeleted = stats.Deleted;
+                }
+                else if (file.Status == FileChangeType.Added)
+                {
+                    var fullPath = Path.Combine(repoPath, file.Path);
+                    if (File.Exists(fullPath))
+                    {
+                        try
+                        {
+                            file.LinesAdded = File.ReadAllLines(fullPath).Length;
+                            file.LinesDeleted = 0;
+                        }
+                        catch { }
+                    }
+                }
+                changedFiles.Add(file);
+            }
+
+            return changedFiles;
+        }
+
+        // Branch or Commit Range comparison
+        string diffSpec;
+        if (mode == ComparisonMode.BranchMergeBase)
+        {
+            var mergeBase = await GetMergeBaseAsync(repoPath, baseRef, targetRef, ct);
+            diffSpec = mergeBase != null ? $"\"{mergeBase}\" \"{targetRef}\"" : $"\"{baseRef}...{targetRef}\"";
+        }
+        else
+        {
+            diffSpec = $"\"{baseRef}..{targetRef}\"";
+        }
+
+        var numStat = await _gitRunner.RunAsync(repoPath, $"diff --numstat {diffSpec}", ct);
+        var nameStatus = await _gitRunner.RunAsync(repoPath, $"diff --name-status {diffSpec}", ct);
+
+        var statsMap = GitDiffParser.ParseNumStat(numStat.StandardOutput);
+        var parsedFiles = GitDiffParser.ParseNameStatus(nameStatus.StandardOutput, statsMap);
+
+        // Check if uncommitted changes exist and targetRef is current branch
+        var currentBranch = await GetCurrentBranchAsync(repoPath, ct);
+        if (string.Equals(currentBranch, targetRef, StringComparison.OrdinalIgnoreCase))
+        {
+            var uncommittedStatus = await _gitRunner.RunAsync(repoPath, "status --porcelain=v1", ct);
+            var uncommittedNumStat = await _gitRunner.RunAsync(repoPath, "diff --numstat", ct);
+            var uncommittedMap = GitDiffParser.ParseNumStat(uncommittedNumStat.StandardOutput);
+            var uncommittedFiles = GitDiffParser.ParsePorcelainStatus(uncommittedStatus.StandardOutput);
+
+            foreach (var uncommitted in uncommittedFiles)
+            {
+                if (uncommittedMap.TryGetValue(uncommitted.Path, out var uncommittedStats))
+                {
+                    uncommitted.LinesAdded = uncommittedStats.Added;
+                    uncommitted.LinesDeleted = uncommittedStats.Deleted;
+                }
+                else if (uncommitted.Status == FileChangeType.Added)
+                {
+                    var fullPath = Path.Combine(repoPath, uncommitted.Path);
+                    if (File.Exists(fullPath))
+                    {
+                        try
+                        {
+                            uncommitted.LinesAdded = File.ReadAllLines(fullPath).Length;
+                            uncommitted.LinesDeleted = 0;
+                        }
+                        catch { }
+                    }
+                }
+
+                // If already in list as committed, update or merge
+                var existing = parsedFiles.FirstOrDefault(f => f.Path.Equals(uncommitted.Path, StringComparison.OrdinalIgnoreCase));
+                if (existing != null)
+                {
+                    existing.IsUncommitted = true;
+                    existing.LinesAdded += uncommitted.LinesAdded;
+                    existing.LinesDeleted += uncommitted.LinesDeleted;
+                }
+                else
+                {
+                    parsedFiles.Add(uncommitted);
+                }
+            }
+        }
+
+        return parsedFiles.OrderBy(f => f.Path).ToList();
+    }
+
+    public async Task<string> GetFileDiffAsync(string repoPath, string filePath, string baseRef, string targetRef, bool isUncommitted, CancellationToken ct = default)
+    {
+        var normalizedPath = filePath.Replace('\\', '/');
+
+        if (isUncommitted)
+        {
+            // If baseRef is provided (e.g. in branch comparison), diff against baseRef to show full changeset through to working tree
+            if (!string.IsNullOrWhiteSpace(baseRef))
+            {
+                var fullDiff = await _gitRunner.RunAsync(repoPath, $"diff -U3 \"{baseRef}\" -- \"{normalizedPath}\"", ct);
+                if (!string.IsNullOrWhiteSpace(fullDiff.StandardOutput))
+                    return fullDiff.StandardOutput;
+            }
+
+            var diff = await _gitRunner.RunAsync(repoPath, $"diff -U3 HEAD -- \"{normalizedPath}\"", ct);
+            if (!string.IsNullOrWhiteSpace(diff.StandardOutput))
+                return diff.StandardOutput;
+
+            // Untracked file: generate a synthetic diff
+            var fullPath = Path.Combine(repoPath, filePath);
+            if (File.Exists(fullPath))
+            {
+                var content = await File.ReadAllTextAsync(fullPath, ct);
+                var lines = content.Split('\n');
+                return $"--- /dev/null\n+++ b/{normalizedPath}\n@@ -0,0 +1,{lines.Length} @@\n" +
+                       string.Join("\n", lines.Select(l => "+" + l));
+            }
+            return string.Empty;
+        }
+
+        var bRef = string.IsNullOrWhiteSpace(baseRef) ? "HEAD~1" : baseRef;
+        var tRef = string.IsNullOrWhiteSpace(targetRef) ? "HEAD" : targetRef;
+
+        var result = await _gitRunner.RunAsync(repoPath, $"diff -U3 \"{bRef}...{tRef}\" -- \"{normalizedPath}\"", ct);
+        if (string.IsNullOrWhiteSpace(result.StandardOutput))
+        {
+            var fallback = await _gitRunner.RunAsync(repoPath, $"diff -U3 \"{bRef}..{tRef}\" -- \"{normalizedPath}\"", ct);
+            return fallback.StandardOutput;
+        }
+        return result.StandardOutput;
+    }
+
+    public async Task<string> GetFileContentAsync(string repoPath, string filePath, string gitRef, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(gitRef) || gitRef.Equals("WORKING", StringComparison.OrdinalIgnoreCase))
+        {
+            var fullPath = Path.Combine(repoPath, filePath);
+            return File.Exists(fullPath) ? await File.ReadAllTextAsync(fullPath, ct) : string.Empty;
+        }
+
+        var result = await _gitRunner.RunAsync(repoPath, $"show \"{gitRef}:{filePath}\"", ct);
+        return result.Success ? result.StandardOutput : string.Empty;
+    }
+}
