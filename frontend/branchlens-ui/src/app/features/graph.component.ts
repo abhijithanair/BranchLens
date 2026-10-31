@@ -1,4 +1,4 @@
-import { Component, ElementRef, OnInit, OnDestroy, ViewChild, effect, signal, computed } from '@angular/core';
+import { Component, ElementRef, OnInit, OnDestroy, ViewChild, effect, untracked, signal, computed } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import cytoscape, { Core, EventObject } from 'cytoscape';
@@ -669,12 +669,12 @@ export interface HoveredEdgeInfo {
             </div>
             <span class="text-[var(--border-default)]">|</span>
             <div class="flex items-center space-x-1.5 font-medium text-cyan-400">
-              <span class="w-2.5 h-0.5 bg-cyan-400"></span>
-              <span>Outgoing (Cyan)</span>
+              <span class="w-2.5 h-2.5 rounded-sm border border-cyan-400 bg-cyan-500/20"></span>
+              <span>Outgoing Target (Cyan)</span>
             </div>
             <div class="flex items-center space-x-1.5 font-medium text-purple-400">
-              <span class="w-2.5 h-0.5 bg-purple-400"></span>
-              <span>Incoming (Purple)</span>
+              <span class="w-2.5 h-2.5 rounded-sm border border-purple-400 bg-purple-500/20"></span>
+              <span>Incoming Source (Purple)</span>
             </div>
             <span class="text-[var(--border-default)]">|</span>
             <div class="flex items-center space-x-1 text-indigo-400 font-mono text-[9px]">
@@ -727,13 +727,19 @@ export interface HoveredEdgeInfo {
 
             <!-- Degree Metrics -->
             <div class="grid grid-cols-2 gap-2">
-              <div class="p-2.5 rounded bg-[var(--bg-canvas)] border border-[var(--border-subtle)]">
-                <span class="text-[10px] text-[var(--text-muted)] font-medium uppercase tracking-wider block">Incoming</span>
-                <span class="text-base font-bold text-[var(--text-primary)] font-mono">{{ node.inDegree }}</span>
+              <div class="p-2.5 rounded bg-[var(--bg-canvas)] border border-purple-500/30">
+                <span class="text-[10px] text-purple-400 font-semibold uppercase tracking-wider block flex items-center space-x-1">
+                  <span class="w-1.5 h-1.5 rounded-full bg-purple-400"></span>
+                  <span>Incoming</span>
+                </span>
+                <span class="text-base font-bold text-purple-300 font-mono">{{ incomingCount() > 0 ? incomingCount() : node.inDegree }}</span>
               </div>
-              <div class="p-2.5 rounded bg-[var(--bg-canvas)] border border-[var(--border-subtle)]">
-                <span class="text-[10px] text-[var(--text-muted)] font-medium uppercase tracking-wider block">Outgoing</span>
-                <span class="text-base font-bold text-[var(--text-primary)] font-mono">{{ node.outDegree }}</span>
+              <div class="p-2.5 rounded bg-[var(--bg-canvas)] border border-cyan-500/30">
+                <span class="text-[10px] text-cyan-400 font-semibold uppercase tracking-wider block flex items-center space-x-1">
+                  <span class="w-1.5 h-1.5 rounded-full bg-cyan-400"></span>
+                  <span>Outgoing</span>
+                </span>
+                <span class="text-base font-bold text-cyan-300 font-mono">{{ outgoingCount() > 0 ? outgoingCount() : node.outDegree }}</span>
               </div>
             </div>
 
@@ -865,11 +871,13 @@ export class GraphComponent implements OnInit, OnDestroy {
     effect(() => {
       const comp = this.state.currentComparison();
       if (comp && this.cy) {
-        if (this.graphViewMode() === 'routemap') {
-          this.initRouteMap();
-        } else {
-          this.renderGraph();
-        }
+        untracked(() => {
+          if (this.graphViewMode() === 'routemap') {
+            this.initRouteMap();
+          } else {
+            this.renderGraph();
+          }
+        });
       }
     });
 
@@ -877,8 +885,10 @@ export class GraphComponent implements OnInit, OnDestroy {
     effect(() => {
       const targetNodeId = this.state.targetGraphNodeId();
       if (targetNodeId && this.cy) {
-        this.focusAndZoomNode(targetNodeId);
-        this.state.targetGraphNodeId.set(null);
+        untracked(() => {
+          this.focusAndZoomNode(targetNodeId);
+          this.state.targetGraphNodeId.set(null);
+        });
       }
     });
   }
@@ -1261,34 +1271,103 @@ export class GraphComponent implements OnInit, OnDestroy {
             'color': '#faf5ff'
           }
         },
-        // Node Selected Focus (Glowing white border)
+        // Node Selected Focus (The clicked class box - prominently highlighted)
         {
-          selector: 'node.node-selected-focus',
+          selector: 'node.node-selected-focus, node.node-selected-focus[changeStatus], node.node-selected-focus[nodeType = "File"], node.node-selected-focus[changeStatus][nodeType = "File"]',
           style: {
             'border-color': '#ffffff',
             'border-width': 3.5,
+            'border-style': 'solid',
+            'background-color': '#1e293b',
+            'color': '#ffffff',
+            'font-weight': 700,
+            'underlay-color': '#818cf8',
+            'underlay-padding': 6,
+            'underlay-opacity': 0.45,
+            'underlay-shape': 'round-rectangle',
             'opacity': 1.0,
-            'z-index': 999
+            'z-index': 1000
           }
         },
-        // Outgoing Target Node (Cyan border)
+        // Focused box with Outgoing connections only
         {
-          selector: 'node.node-outgoing-target',
+          selector: 'node.node-selected-focus.focus-outgoing-only, node.node-selected-focus.focus-outgoing-only[changeStatus], node.node-selected-focus.focus-outgoing-only[nodeType = "File"]',
           style: {
-            'border-color': '#06b6d4',
-            'border-width': 3.0,
+            'underlay-color': '#06b6d4',
+            'underlay-opacity': 0.5,
+            'border-color': '#ffffff'
+          }
+        },
+        // Focused box with Incoming connections only
+        {
+          selector: 'node.node-selected-focus.focus-incoming-only, node.node-selected-focus.focus-incoming-only[changeStatus], node.node-selected-focus.focus-incoming-only[nodeType = "File"]',
+          style: {
+            'underlay-color': '#a855f7',
+            'underlay-opacity': 0.5,
+            'border-color': '#ffffff'
+          }
+        },
+        // Focused box with Both Incoming and Outgoing connections
+        {
+          selector: 'node.node-selected-focus.focus-both, node.node-selected-focus.focus-both[changeStatus], node.node-selected-focus.focus-both[nodeType = "File"]',
+          style: {
+            'underlay-color': '#818cf8',
+            'underlay-opacity': 0.55,
+            'border-color': '#ffffff'
+          }
+        },
+        // Outgoing Target Node (Lightly highlighted in Cyan)
+        {
+          selector: 'node.node-outgoing-target, node.node-outgoing-target[changeStatus], node.node-outgoing-target[nodeType = "File"], node.node-outgoing-target[changeStatus][nodeType = "File"]',
+          style: {
+            'border-color': '#22d3ee',
+            'border-width': 2.5,
+            'border-style': 'solid',
+            'background-color': '#083344',
+            'color': '#ecfeff',
+            'font-weight': 600,
+            'underlay-color': '#06b6d4',
+            'underlay-padding': 3,
+            'underlay-opacity': 0.25,
+            'underlay-shape': 'round-rectangle',
             'opacity': 1.0,
             'z-index': 888
           }
         },
-        // Incoming Source Node (Purple border)
+        // Incoming Source Node (Lightly highlighted in Purple)
         {
-          selector: 'node.node-incoming-source',
+          selector: 'node.node-incoming-source, node.node-incoming-source[changeStatus], node.node-incoming-source[nodeType = "File"], node.node-incoming-source[changeStatus][nodeType = "File"]',
           style: {
-            'border-color': '#a855f7',
-            'border-width': 3.0,
+            'border-color': '#c084fc',
+            'border-width': 2.5,
+            'border-style': 'solid',
+            'background-color': '#2e1065',
+            'color': '#faf5ff',
+            'font-weight': 600,
+            'underlay-color': '#a855f7',
+            'underlay-padding': 3,
+            'underlay-opacity': 0.25,
+            'underlay-shape': 'round-rectangle',
             'opacity': 1.0,
             'z-index': 888
+          }
+        },
+        // Dual Connected Node (Lightly highlighted in Indigo/Blend)
+        {
+          selector: 'node.node-both-connected, node.node-both-connected[changeStatus], node.node-both-connected[nodeType = "File"], node.node-both-connected[changeStatus][nodeType = "File"]',
+          style: {
+            'border-color': '#818cf8',
+            'border-width': 2.5,
+            'border-style': 'solid',
+            'background-color': '#1e1b4b',
+            'color': '#eef2ff',
+            'font-weight': 600,
+            'underlay-color': '#818cf8',
+            'underlay-padding': 3,
+            'underlay-opacity': 0.25,
+            'underlay-shape': 'round-rectangle',
+            'opacity': 1.0,
+            'z-index': 890
           }
         },
         // Connected Hover on Source/Target Nodes
@@ -1301,7 +1380,7 @@ export class GraphComponent implements OnInit, OnDestroy {
         },
         // Generic Highlighted Element
         {
-          selector: 'node.highlighted',
+          selector: 'node.highlighted, node.highlighted[changeStatus]',
           style: {
             'border-color': '#818cf8',
             'border-width': 2.5,
@@ -1404,43 +1483,58 @@ export class GraphComponent implements OnInit, OnDestroy {
         },
         // OUTGOING Edge Highlight (Cyan #06b6d4)
         {
-          selector: 'edge.edge-outgoing',
+          selector: 'edge.edge-outgoing, edge.edge-outgoing[relation]',
           style: {
             'line-color': '#06b6d4',
             'target-arrow-color': '#06b6d4',
+            'target-arrow-shape': 'triangle',
+            'line-style': 'solid',
             'width': 3.5,
             'opacity': 1.0,
-            'arrow-scale': 1.25,
+            'arrow-scale': 1.3,
+            'underlay-color': '#06b6d4',
+            'underlay-padding': 3,
+            'underlay-opacity': 0.3,
             'z-index': 9999
           }
         },
         // INCOMING Edge Highlight (Purple #a855f7)
         {
-          selector: 'edge.edge-incoming',
+          selector: 'edge.edge-incoming, edge.edge-incoming[relation]',
           style: {
             'line-color': '#a855f7',
             'target-arrow-color': '#a855f7',
+            'target-arrow-shape': 'triangle',
+            'line-style': 'solid',
             'width': 3.5,
             'opacity': 1.0,
-            'arrow-scale': 1.25,
+            'arrow-scale': 1.3,
+            'underlay-color': '#a855f7',
+            'underlay-padding': 3,
+            'underlay-opacity': 0.3,
             'z-index': 9999
           }
         },
         // INTERNAL Edge (between multiple selected boxes)
         {
-          selector: 'edge.edge-internal',
+          selector: 'edge.edge-internal, edge.edge-internal[relation]',
           style: {
             'line-color': '#6366f1',
             'target-arrow-color': '#6366f1',
+            'target-arrow-shape': 'triangle',
+            'line-style': 'solid',
             'width': 3.5,
             'opacity': 1.0,
-            'arrow-scale': 1.25,
+            'arrow-scale': 1.3,
+            'underlay-color': '#6366f1',
+            'underlay-padding': 3,
+            'underlay-opacity': 0.3,
             'z-index': 9999
           }
         },
         // Generic Highlighted Edge
         {
-          selector: 'edge.highlighted',
+          selector: 'edge.highlighted, edge.highlighted[relation]',
           style: {
             'line-color': '#818cf8',
             'target-arrow-color': '#818cf8',
@@ -1451,7 +1545,7 @@ export class GraphComponent implements OnInit, OnDestroy {
         },
         // Hovered Edge Effect
         {
-          selector: 'edge.edge-hovered',
+          selector: 'edge.edge-hovered, edge.edge-hovered[relation]',
           style: {
             'line-color': '#38bdf8',
             'target-arrow-color': '#38bdf8',
@@ -1464,20 +1558,22 @@ export class GraphComponent implements OnInit, OnDestroy {
         },
         // DIMMED ELEMENTS: Unrelated edges turn dark
         {
-          selector: 'edge.dimmed',
+          selector: 'edge.dimmed, edge.dimmed[relation]',
           style: {
             'opacity': 0.04,
             'line-color': '#0f1422',
             'target-arrow-color': '#0f1422',
+            'underlay-opacity': 0,
             'z-index': 0
           }
         },
         {
-          selector: 'node.dimmed:not([nodeType = "Folder"])',
+          selector: 'node.dimmed:not([nodeType = "Folder"]), node.dimmed[changeStatus]:not([nodeType = "Folder"])',
           style: {
             'opacity': 0.12,
             'border-color': '#1a2233',
-            'background-color': '#090c14'
+            'background-color': '#090c14',
+            'underlay-opacity': 0
           }
         }
       ]
@@ -1502,6 +1598,7 @@ export class GraphComponent implements OnInit, OnDestroy {
             return;
           }
         }
+        return;
       }
 
       const isCtrl = evt.originalEvent?.ctrlKey || evt.originalEvent?.metaKey || evt.originalEvent?.shiftKey;
@@ -1526,14 +1623,27 @@ export class GraphComponent implements OnInit, OnDestroy {
         if (next.length === 0) {
           this.deselectAll();
         } else {
+          this.selectedEdge.set(null);
+          this.hoveredEdge.set(null);
+          if (this.hoverTimeout) {
+            clearTimeout(this.hoverTimeout);
+            this.hoverTimeout = null;
+          }
           this.highlightMultiNeighborhood(next);
+          setTimeout(() => this.cy?.resize(), 50);
         }
       } else {
         this.selectedNodeIds.set(targetIds);
         const depNode = this.state.currentComparison()?.graphNodes.find(n => n.id === targetIds[0]);
         this.selectedEdge.set(null);
+        this.hoveredEdge.set(null);
+        if (this.hoverTimeout) {
+          clearTimeout(this.hoverTimeout);
+          this.hoverTimeout = null;
+        }
         this.state.selectNode(depNode || null);
         this.highlightMultiNeighborhood(targetIds);
+        setTimeout(() => this.cy?.resize(), 50);
       }
     });
 
@@ -1975,6 +2085,7 @@ export class GraphComponent implements OnInit, OnDestroy {
 
     // Filter folder nodes
     const fileFocusNodes = focusNodes.filter('[nodeType != "Folder"]');
+    if (fileFocusNodes.length === 0) return;
 
     // 1. Separate Outgoing and Incoming across ALL selected nodes, ignoring relation-hidden edges!
     const activeOut = fileFocusNodes.outgoers('edge:not(.relation-hidden)');
@@ -1985,11 +2096,19 @@ export class GraphComponent implements OnInit, OnDestroy {
     const pureOutgoing = activeOut.not(internalEdges);
     const pureIncoming = activeIn.not(internalEdges);
 
-    const outgoingTargets = pureOutgoing.targets().not(fileFocusNodes);
-    const incomingSources = pureIncoming.sources().not(fileFocusNodes);
+    const outgoingTargets = pureOutgoing.targets().not(fileFocusNodes).filter('[nodeType != "Folder"]');
+    const incomingSources = pureIncoming.sources().not(fileFocusNodes).filter('[nodeType != "Folder"]');
 
-    this.outgoingCount.set(pureOutgoing.length);
-    this.incomingCount.set(pureIncoming.length);
+    // Identify mutual connections (nodes that are both incoming source AND outgoing target)
+    const bothConnected = outgoingTargets.intersect(incomingSources);
+    const pureOutgoingTargets = outgoingTargets.not(bothConnected);
+    const pureIncomingSources = incomingSources.not(bothConnected);
+
+    const outCount = pureOutgoing.length;
+    const inCount = pureIncoming.length;
+
+    this.outgoingCount.set(outCount);
+    this.incomingCount.set(inCount);
 
     // 2. Dim EVERY other edge and non-folder node in the whole canvas
     const allActiveEdges = pureOutgoing.add(pureIncoming).add(internalEdges);
@@ -1999,20 +2118,31 @@ export class GraphComponent implements OnInit, OnDestroy {
     const allActiveWithAncestors = allActiveNodes.add(allActiveNodes.ancestors());
     this.cy.nodes('node:not([nodeType = "Folder"])').not(allActiveWithAncestors).addClass('dimmed');
 
-    // 3. Highlight with distinct colors:
-    // Outgoing = CYAN
+    // 3. Highlight connections with distinct colors:
+    // Outgoing connections = CYAN (#06b6d4)
     pureOutgoing.addClass('edge-outgoing');
-    outgoingTargets.addClass('node-outgoing-target');
-
-    // Incoming = PURPLE
+    // Incoming connections = PURPLE (#a855f7)
     pureIncoming.addClass('edge-incoming');
-    incomingSources.addClass('node-incoming-source');
-
-    // Internal = ELECTRIC INDIGO
+    // Internal connections = INDIGO (#6366f1)
     internalEdges.addClass('edge-internal');
 
-    // Focus nodes = WHITE / GLOW
+    // 4. Lightly highlight the connected boxes:
+    // Boxes connected via outgoing connections = Light Cyan
+    pureOutgoingTargets.addClass('node-outgoing-target');
+    // Boxes connected via incoming connections = Light Purple
+    pureIncomingSources.addClass('node-incoming-source');
+    // Boxes connected via both incoming & outgoing = Light Indigo/Blend
+    bothConnected.addClass('node-both-connected');
+
+    // 5. Highlight the clicked class box(es) prominently with context-aware focus:
     fileFocusNodes.addClass('node-selected-focus');
+    if (outCount > 0 && inCount > 0) {
+      fileFocusNodes.addClass('focus-both');
+    } else if (outCount > 0) {
+      fileFocusNodes.addClass('focus-outgoing-only');
+    } else if (inCount > 0) {
+      fileFocusNodes.addClass('focus-incoming-only');
+    }
   }
 
   private highlightEdgeNeighborhood(edge: any): void {
@@ -2035,7 +2165,7 @@ export class GraphComponent implements OnInit, OnDestroy {
   public clearHighlight(): void {
     if (!this.cy) return;
     this.cy.elements().removeClass(
-      'highlighted dimmed edge-hovered connected-hover edge-incoming edge-outgoing edge-internal node-incoming-source node-outgoing-target node-selected-focus node-route-origin node-route-step edge-route-active'
+      'highlighted dimmed edge-hovered connected-hover edge-incoming edge-outgoing edge-internal node-incoming-source node-outgoing-target node-both-connected node-selected-focus focus-incoming-only focus-outgoing-only focus-both node-route-origin node-route-step edge-route-active'
     );
     this.incomingCount.set(0);
     this.outgoingCount.set(0);
