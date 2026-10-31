@@ -9,7 +9,6 @@ import { OverviewComponent } from './features/overview.component';
 import { ExplorerComponent } from './features/explorer.component';
 import { GraphComponent } from './features/graph.component';
 import { GroupsComponent } from './features/groups.component';
-import { InsightsComponent } from './features/insights.component';
 import { ReviewComponent } from './features/review.component';
 import { SettingsComponent } from './features/settings.component';
 import { CoverageComponent } from './features/coverage.component';
@@ -30,7 +29,6 @@ import { StateService } from './core/services/state.service';
     ExplorerComponent,
     GraphComponent,
     GroupsComponent,
-    InsightsComponent,
     ReviewComponent,
     SettingsComponent,
     CoverageComponent,

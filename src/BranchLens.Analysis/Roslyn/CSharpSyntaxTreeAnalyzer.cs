@@ -365,6 +365,97 @@ public class CSharpSyntaxTreeAnalyzer
             base.VisitObjectCreationExpression(node);
         }
 
+        public override void VisitGenericName(GenericNameSyntax node)
+        {
+            if (_currentType != null && node.TypeArgumentList != null)
+            {
+                foreach (var arg in node.TypeArgumentList.Arguments)
+                {
+                    var typeName = GetSimpleTypeName(arg);
+                    if (!string.IsNullOrWhiteSpace(typeName) && !IsBuiltInType(typeName))
+                    {
+                        _currentType.ReferencedTypeNames.Add(typeName);
+
+                        var lineIndex = arg.GetLocation().GetLineSpan().StartLinePosition.Line;
+                        var lineText = GetSourceLine(node.SyntaxTree, lineIndex);
+
+                        _currentType.Evidences.Add(new MemberEvidence
+                        {
+                            TargetTypeName = typeName,
+                            Relationship = RelationshipType.DEPENDS_ON,
+                            LineNumber = lineIndex + 1,
+                            CodeSnippet = string.IsNullOrWhiteSpace(lineText) ? node.ToString() : lineText,
+                            Reason = $"Generic type argument references '{typeName}'"
+                        });
+                    }
+                }
+            }
+
+            base.VisitGenericName(node);
+        }
+
+        public override void VisitMemberAccessExpression(MemberAccessExpressionSyntax node)
+        {
+            if (_currentType != null && node.Expression is IdentifierNameSyntax idSyntax)
+            {
+                var idText = idSyntax.Identifier.Text;
+                if (!string.IsNullOrEmpty(idText) && char.IsUpper(idText[0]) && !IsBuiltInType(idText) && idText != _currentType.Name)
+                {
+                    _currentType.ReferencedTypeNames.Add(idText);
+
+                    var lineIndex = node.GetLocation().GetLineSpan().StartLinePosition.Line;
+                    var lineText = GetSourceLine(node.SyntaxTree, lineIndex);
+
+                    _currentType.Evidences.Add(new MemberEvidence
+                    {
+                        TargetTypeName = idText,
+                        Relationship = RelationshipType.DEPENDS_ON,
+                        LineNumber = lineIndex + 1,
+                        CodeSnippet = string.IsNullOrWhiteSpace(lineText) ? node.ToString() : lineText,
+                        Reason = $"Static member access references type/class '{idText}'"
+                    });
+                }
+            }
+
+            base.VisitMemberAccessExpression(node);
+        }
+
+        public override void VisitTypeOfExpression(TypeOfExpressionSyntax node)
+        {
+            if (_currentType != null && node.Type != null)
+            {
+                var typeName = GetSimpleTypeName(node.Type);
+                if (!string.IsNullOrWhiteSpace(typeName) && !IsBuiltInType(typeName))
+                {
+                    _currentType.ReferencedTypeNames.Add(typeName);
+
+                    var lineIndex = node.GetLocation().GetLineSpan().StartLinePosition.Line;
+                    var lineText = GetSourceLine(node.SyntaxTree, lineIndex);
+
+                    _currentType.Evidences.Add(new MemberEvidence
+                    {
+                        TargetTypeName = typeName,
+                        Relationship = RelationshipType.DEPENDS_ON,
+                        LineNumber = lineIndex + 1,
+                        CodeSnippet = string.IsNullOrWhiteSpace(lineText) ? node.ToString() : lineText,
+                        Reason = $"typeof() expression references '{typeName}'"
+                    });
+                }
+            }
+
+            base.VisitTypeOfExpression(node);
+        }
+
+        private static bool IsBuiltInType(string name)
+        {
+            return name is "string" or "int" or "bool" or "long" or "double" or "float" or "object" or "decimal"
+                or "byte" or "char" or "short" or "uint" or "ulong" or "ushort" or "sbyte" or "void" or "Task"
+                or "Action" or "Func" or "Nullable" or "ValueTask" or "Guid" or "DateTime" or "DateTimeOffset"
+                or "TimeSpan" or "CancellationToken" or "Console" or "Math" or "Convert" or "Array" or "List"
+                or "Dictionary" or "HashSet" or "IEnumerable" or "IReadOnlyList" or "ICollection" or "IList"
+                or "IDictionary" or "ISet" or "var";
+        }
+
         private static string GetSourceLine(SyntaxTree tree, int zeroBasedLine)
         {
             try

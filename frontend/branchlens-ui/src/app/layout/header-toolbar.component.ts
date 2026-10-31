@@ -52,99 +52,61 @@ import { ComparisonMode } from '../core/models/models';
 
       <!-- Center: Comparison Controls -->
       @if (state.currentRepository(); as repo) {
-        <div class="flex items-center space-x-3">
+        <div class="flex items-center space-x-2">
           
-          <!-- Mode Tabs -->
-          <div class="flex items-center bg-[var(--bg-canvas)] p-0.5 rounded-md border border-[var(--border-subtle)]">
-            <button 
-              (click)="onModeChange('BranchMergeBase')"
-              [class.bg-indigo-600]="state.comparisonMode() === 'BranchMergeBase'"
-              [class.text-white]="state.comparisonMode() === 'BranchMergeBase'"
-              [class.text-[var(--text-secondary)]]="state.comparisonMode() !== 'BranchMergeBase'"
-              class="px-2.5 py-1 rounded text-[11px] font-medium transition-all">
-              Merge-Base
-            </button>
-            <button 
-              (click)="onModeChange('CommitRange')"
-              [class.bg-indigo-600]="state.comparisonMode() === 'CommitRange'"
-              [class.text-white]="state.comparisonMode() === 'CommitRange'"
-              [class.text-[var(--text-secondary)]]="state.comparisonMode() !== 'CommitRange'"
-              class="px-2.5 py-1 rounded text-[11px] font-medium transition-all">
-              Commit Range
-            </button>
-            <button 
-              (click)="onModeChange('WorkingTree')"
-              [class.bg-amber-600]="state.comparisonMode() === 'WorkingTree'"
-              [class.text-white]="state.comparisonMode() === 'WorkingTree'"
-              [class.text-[var(--text-secondary)]]="state.comparisonMode() !== 'WorkingTree'"
-              class="px-2.5 py-1 rounded text-[11px] font-medium transition-all flex items-center space-x-1">
-              <span>Working Tree</span>
-              @if (repo.uncommittedChangesCount > 0) {
-                <span class="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse"></span>
+          <!-- Base Branch (Destination / Master) -->
+          <div class="flex items-center space-x-1.5 bg-[var(--bg-canvas)] px-2.5 py-1 rounded border border-[var(--border-subtle)]" title="Base branch (the baseline to compare against, e.g. main)">
+            <span class="text-[10px] text-indigo-400 font-mono font-semibold">base:</span>
+            <select 
+              [ngModel]="state.baseBranch()"
+              (ngModelChange)="onBaseChange($event)"
+              class="bg-transparent text-[var(--text-primary)] font-medium outline-none cursor-pointer max-w-[150px] truncate text-xs">
+              @for (b of repo.branches; track b.name) {
+                <option [value]="b.name" class="bg-[var(--bg-surface-elevated)] text-[var(--text-primary)]">
+                  {{ b.name }} {{ b.isRemote ? '(remote)' : '' }}
+                </option>
               }
-            </button>
+            </select>
           </div>
 
-          <!-- Branch Dropdowns (only in Branch or Commit Range mode) -->
-          @if (state.comparisonMode() !== 'WorkingTree') {
-            <div class="flex items-center space-x-1.5">
-              
-              <!-- Base Branch (Destination / Master) -->
-              <div class="flex items-center space-x-1.5 bg-[var(--bg-canvas)] px-2.5 py-1 rounded border border-[var(--border-subtle)]" title="Base branch (the baseline to compare against, e.g. main)">
-                <span class="text-[10px] text-indigo-400 font-mono font-semibold">base:</span>
-                <select 
-                  [ngModel]="state.baseBranch()"
-                  (ngModelChange)="onBaseChange($event)"
-                  class="bg-transparent text-[var(--text-primary)] font-medium outline-none cursor-pointer max-w-[150px] truncate text-xs">
-                  @for (b of repo.branches; track b.name) {
-                    <option [value]="b.name" class="bg-[var(--bg-surface-elevated)] text-[var(--text-primary)]">
-                      {{ b.name }} {{ b.isRemote ? '(remote)' : '' }}
-                    </option>
-                  }
-                </select>
-              </div>
+          <!-- Swap Button with directional indication -->
+          <button 
+            (click)="swapBranches()"
+            title="Swap Base and Compare branches (⇄)"
+            class="p-1 rounded hover:bg-[var(--bg-surface-hover)] text-indigo-400 hover:text-indigo-300 transition-colors flex items-center">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polyline points="17 1 21 5 17 9"></polyline>
+              <path d="M3 11V9a4 4 0 0 1 4-4h14"></path>
+              <polyline points="7 23 3 19 7 15"></polyline>
+              <path d="M21 13v2a4 4 0 0 1-4 4H3"></path>
+            </svg>
+          </button>
 
-              <!-- Swap Button with directional indication -->
-              <button 
-                (click)="swapBranches()"
-                title="Swap Base and Compare branches (⇄)"
-                class="p-1 rounded hover:bg-[var(--bg-surface-hover)] text-indigo-400 hover:text-indigo-300 transition-colors flex items-center">
-                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <polyline points="17 1 21 5 17 9"></polyline>
-                  <path d="M3 11V9a4 4 0 0 1 4-4h14"></path>
-                  <polyline points="7 23 3 19 7 15"></polyline>
-                  <path d="M21 13v2a4 4 0 0 1-4 4H3"></path>
-                </svg>
-              </button>
+          <!-- Compare Branch (Source / Feature with new edits) -->
+          <div class="flex items-center space-x-1.5 bg-[var(--bg-canvas)] px-2.5 py-1 rounded border border-[var(--border-subtle)]" title="Compare branch (your feature branch containing new commits)">
+            <span class="text-[10px] text-emerald-400 font-mono font-semibold">compare:</span>
+            <select 
+              [ngModel]="state.targetBranch()"
+              (ngModelChange)="onTargetChange($event)"
+              class="bg-transparent text-[var(--text-primary)] font-medium outline-none cursor-pointer max-w-[150px] truncate text-xs">
+              @for (b of repo.branches; track b.name) {
+                <option [value]="b.name" class="bg-[var(--bg-surface-elevated)] text-[var(--text-primary)]">
+                  {{ b.name }} {{ b.isCurrent ? '(current)' : '' }}
+                </option>
+              }
+            </select>
+          </div>
 
-              <!-- Compare Branch (Source / Feature with new edits) -->
-              <div class="flex items-center space-x-1.5 bg-[var(--bg-canvas)] px-2.5 py-1 rounded border border-[var(--border-subtle)]" title="Compare branch (your feature branch containing new commits)">
-                <span class="text-[10px] text-emerald-400 font-mono font-semibold">compare:</span>
-                <select 
-                  [ngModel]="state.targetBranch()"
-                  (ngModelChange)="onTargetChange($event)"
-                  class="bg-transparent text-[var(--text-primary)] font-medium outline-none cursor-pointer max-w-[150px] truncate text-xs">
-                  @for (b of repo.branches; track b.name) {
-                    <option [value]="b.name" class="bg-[var(--bg-surface-elevated)] text-[var(--text-primary)]">
-                      {{ b.name }} {{ b.isCurrent ? '(current)' : '' }}
-                    </option>
-                  }
-                </select>
-              </div>
-
-              <!-- Refresh Button -->
-              <button 
-                (click)="state.compare()"
-                [disabled]="state.isComparing()"
-                title="Refresh Comparison"
-                class="p-1.5 rounded bg-[var(--bg-canvas)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors disabled:opacity-50">
-                <svg [class.animate-spin]="state.isComparing()" class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"></path>
-                </svg>
-              </button>
-
-            </div>
-          }
+          <!-- Refresh Button -->
+          <button 
+            (click)="state.compare()"
+            [disabled]="state.isComparing()"
+            title="Refresh Comparison"
+            class="p-1.5 rounded bg-[var(--bg-canvas)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors disabled:opacity-50">
+            <svg [class.animate-spin]="state.isComparing()" class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"></path>
+            </svg>
+          </button>
 
         </div>
       }
@@ -201,10 +163,6 @@ export class HeaderToolbarComponent {
     public bridge: WindowBridgeService,
     public theme: ThemeService
   ) {}
-
-  public onModeChange(mode: ComparisonMode): void {
-    this.state.setMode(mode);
-  }
 
   public onBaseChange(base: string): void {
     this.state.compare(base, this.state.targetBranch());

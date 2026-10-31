@@ -142,13 +142,6 @@ export class CommandPaletteComponent {
         category: 'Workspace',
         icon: `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 2 7 12 12 22 7 12 2"></polygon></svg>`,
         action: () => { this.state.setWorkspace('groups'); this.close(); }
-      },
-      {
-        id: 'nav-insights',
-        title: 'Go to AI Insights',
-        category: 'Workspace',
-        icon: `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"></path></svg>`,
-        action: () => { this.state.setWorkspace('insights'); this.close(); }
       }
     ];
 

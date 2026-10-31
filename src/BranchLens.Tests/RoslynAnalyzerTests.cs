@@ -100,4 +100,30 @@ public class RoslynAnalyzerTests
         dependsEdge!.Evidence!.Reason.Should().NotBeNullOrWhiteSpace();
         dependsEdge.Evidence.CodeSnippet.Should().NotBeNullOrWhiteSpace();
     }
+
+    [Fact]
+    public void CSharpSyntaxTreeAnalyzer_ShouldExtractGenericMethodArgumentsAndStaticMemberAccesses()
+    {
+        var code = """
+        namespace SampleApp.Infrastructure;
+
+        public static class RefitClientExtension
+        {
+            public static void ConfigureServices(IServiceCollection services)
+            {
+                services.AddRefitClient<IPartsInventoryServiceApi>(ServiceUrlKeys.PartsInventoryBaseUrl);
+            }
+        }
+        """;
+
+        var analyzer = new CSharpSyntaxTreeAnalyzer();
+        var result = analyzer.Parse("src/Infrastructure/RefitClientExtension.cs", code);
+
+        result.Types.Should().HaveCount(1);
+        var type = result.Types.First();
+        type.ReferencedTypeNames.Should().Contain("IPartsInventoryServiceApi");
+        type.ReferencedTypeNames.Should().Contain("ServiceUrlKeys");
+        type.Evidences.Should().Contain(e => e.TargetTypeName == "IPartsInventoryServiceApi");
+        type.Evidences.Should().Contain(e => e.TargetTypeName == "ServiceUrlKeys");
+    }
 }

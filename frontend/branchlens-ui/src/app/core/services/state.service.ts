@@ -3,7 +3,7 @@ import { ApiService } from './api.service';
 import { WindowBridgeService } from './window-bridge.service';
 import { BranchComparison, ChangedFile, ComparisonMode, DependencyNode, Repository } from '../models/models';
 
-export type WorkspaceTab = 'overview' | 'explorer' | 'graph' | 'groups' | 'insights' | 'review' | 'settings' | 'coverage';
+export type WorkspaceTab = 'overview' | 'explorer' | 'graph' | 'groups' | 'review' | 'settings' | 'coverage';
 
 @Injectable({
   providedIn: 'root'
@@ -16,6 +16,7 @@ export class StateService {
   public selectedFile = signal<ChangedFile | null>(null);
   public selectedNode = signal<DependencyNode | null>(null);
   public targetDiffLineNumber = signal<number | null>(null);
+  public targetGraphNodeId = signal<string | null>(null);
   public activeWorkspace = signal<WorkspaceTab>('overview');
   public comparisonMode = signal<ComparisonMode>('BranchMergeBase');
   public baseBranch = signal<string>('main');
@@ -171,6 +172,17 @@ export class StateService {
 
   public setWorkspace(workspace: WorkspaceTab): void {
     this.activeWorkspace.set(workspace);
+  }
+
+  public focusFileInGraph(filePath: string): void {
+    const node = this.currentComparison()?.graphNodes.find(n => n.filePath === filePath || n.id === filePath);
+    if (node) {
+      this.selectedNode.set(node);
+      this.targetGraphNodeId.set(node.id);
+    } else {
+      this.targetGraphNodeId.set(filePath);
+    }
+    this.setWorkspace('graph');
   }
 
   public toggleCommandPalette(): void {

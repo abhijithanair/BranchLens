@@ -241,6 +241,21 @@ public class RepositoryService : IRepositoryService
                     {
                         edges.Add(edge);
                     }
+
+                    // If target file was an unchanged file in the repo, add it to nodes so the line renders
+                    if (nodes.All(n => n.Id != edge.TargetId))
+                    {
+                        var targetDir = Path.GetDirectoryName(edge.TargetId)?.Replace('\\', '/');
+                        nodes.Add(new DependencyNode
+                        {
+                            Id = edge.TargetId,
+                            Label = Path.GetFileName(edge.TargetId),
+                            NodeType = GraphNodeType.File,
+                            FilePath = edge.TargetId,
+                            ParentId = !string.IsNullOrEmpty(targetDir) ? $"folder:{targetDir}" : null,
+                            ChangeStatus = FileChangeType.Unchanged
+                        });
+                    }
                 }
             }
             catch

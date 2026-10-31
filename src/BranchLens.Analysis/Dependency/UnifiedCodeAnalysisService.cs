@@ -96,7 +96,8 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
                 // A) Implements / Inherits
                 foreach (var baseType in type.BaseAndInterfaceTypes)
                 {
-                    if (typeRegistry.TryGetValue(baseType, out var target) && !string.Equals(target.FilePath, filePath, StringComparison.OrdinalIgnoreCase))
+                    var target = ResolveTargetType(baseType, repoPath, typeRegistry);
+                    if (target.HasValue && !string.Equals(target.Value.FilePath, filePath, StringComparison.OrdinalIgnoreCase))
                     {
                         var rel = baseType.StartsWith('I') && baseType.Length > 1 && char.IsUpper(baseType[1])
                             ? RelationshipType.IMPLEMENTS
@@ -106,9 +107,9 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
 
                         AddEdge(edges, new DependencyEdge
                         {
-                            Id = $"edge:cs:{filePath}->{target.FilePath}:{rel}",
+                            Id = $"edge:cs:{filePath}->{target.Value.FilePath}:{rel}",
                             SourceId = filePath,
-                            TargetId = target.FilePath,
+                            TargetId = target.Value.FilePath,
                             RelationshipType = rel,
                             IsDeterministic = true,
                             Confidence = 1.0,
@@ -118,16 +119,17 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
                     }
                 }
 
-                // B) DI Constructor Dependencies & Instantiations
+                // B) DI Constructor Dependencies, Generic References & Instantiations
                 foreach (var ev in type.Evidences)
                 {
-                    if (typeRegistry.TryGetValue(ev.TargetTypeName, out var target) && !string.Equals(target.FilePath, filePath, StringComparison.OrdinalIgnoreCase))
+                    var target = ResolveTargetType(ev.TargetTypeName, repoPath, typeRegistry);
+                    if (target.HasValue && !string.Equals(target.Value.FilePath, filePath, StringComparison.OrdinalIgnoreCase))
                     {
                         AddEdge(edges, new DependencyEdge
                         {
-                            Id = $"edge:cs:{filePath}->{target.FilePath}:{ev.Relationship}",
+                            Id = $"edge:cs:{filePath}->{target.Value.FilePath}:{ev.Relationship}",
                             SourceId = filePath,
-                            TargetId = target.FilePath,
+                            TargetId = target.Value.FilePath,
                             RelationshipType = ev.Relationship,
                             IsDeterministic = true,
                             Confidence = 1.0,
@@ -140,16 +142,17 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
                 // C) General Referenced Types
                 foreach (var refType in type.ReferencedTypeNames)
                 {
-                    if (typeRegistry.TryGetValue(refType, out var target) && !string.Equals(target.FilePath, filePath, StringComparison.OrdinalIgnoreCase))
+                    var target = ResolveTargetType(refType, repoPath, typeRegistry);
+                    if (target.HasValue && !string.Equals(target.Value.FilePath, filePath, StringComparison.OrdinalIgnoreCase))
                     {
                         var evidence = type.Evidences.FirstOrDefault(e => string.Equals(e.TargetTypeName, refType, StringComparison.OrdinalIgnoreCase));
                         var rel = evidence?.Relationship ?? RelationshipType.DEPENDS_ON;
 
                         AddEdge(edges, new DependencyEdge
                         {
-                            Id = $"edge:cs:{filePath}->{target.FilePath}:{rel}",
+                            Id = $"edge:cs:{filePath}->{target.Value.FilePath}:{rel}",
                             SourceId = filePath,
-                            TargetId = target.FilePath,
+                            TargetId = target.Value.FilePath,
                             RelationshipType = rel,
                             IsDeterministic = true,
                             Confidence = 1.0,
@@ -202,6 +205,42 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
         {
             edges.Add(edge);
         }
+    }
+
+    private static (string FilePath, ParsedTypeInfo TypeInfo)? ResolveTargetType(
+        string typeName,
+        string repoPath,
+        Dictionary<string, (string FilePath, ParsedTypeInfo TypeInfo)> typeRegistry)
+    {
+        if (typeRegistry.TryGetValue(typeName, out var target))
+        {
+            return target;
+        }
+
+        if (Directory.Exists(repoPath))
+        {
+            try
+            {
+                var candidates = Directory.GetFiles(repoPath, $"{typeName}.cs", SearchOption.AllDirectories);
+                foreach (var c in candidates)
+                {
+                    if (c.Contains("\\bin\\") || c.Contains("/bin/") ||
+                        c.Contains("\\obj\\") || c.Contains("/obj/") ||
+                        c.Contains("\\.git\\") || c.Contains("/.git/"))
+                    {
+                        continue;
+                    }
+
+                    var rel = Path.GetRelativePath(repoPath, c).Replace('\\', '/');
+                    var res = (rel, new ParsedTypeInfo { Name = typeName, LineNumber = 1 });
+                    typeRegistry[typeName] = res;
+                    return res;
+                }
+            }
+            catch { }
+        }
+
+        return null;
     }
 
     private async Task<string> LoadFileContentAsync(string repoPath, ChangedFile file, string targetRef, CancellationToken ct)

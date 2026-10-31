@@ -157,34 +157,60 @@ export interface HoveredEdgeInfo {
 
         </div>
 
-        <!-- Connection Focus Header Banner (when a box is clicked) -->
-        @if (state.selectedNode(); as selNode) {
-          <div class="absolute top-3 right-3 z-20 flex items-center space-x-3 bg-[var(--bg-surface-elevated)] border border-[var(--border-default)] px-3.5 py-1.5 rounded-lg shadow-2xl text-xs backdrop-blur-md">
+        <!-- Connection Focus Header Banner (when node(s) are selected) -->
+        @if (selectedNodeIds().length > 0) {
+          <div class="absolute top-3 right-3 z-20 flex flex-wrap items-center gap-2.5 bg-[var(--bg-surface-elevated)] border border-[var(--border-default)] px-3.5 py-1.5 rounded-lg shadow-2xl text-xs backdrop-blur-md">
             
-            <div class="flex items-center space-x-1.5 text-[var(--text-primary)] font-semibold font-mono text-[11px] border-r border-[var(--border-subtle)] pr-3">
-              <span class="w-2 h-2 rounded-full bg-indigo-500"></span>
-              <span class="truncate max-w-[140px]">{{ selNode.label }}</span>
+            <!-- Selection Label (Single or Multi) -->
+            <div class="flex items-center space-x-1.5 font-semibold font-mono text-[11px] border-r border-[var(--border-subtle)] pr-2.5">
+              <span class="w-2 h-2 rounded-full bg-indigo-500 animate-pulse"></span>
+              @if (selectedNodeIds().length === 1) {
+                <span class="truncate max-w-[130px] text-[var(--text-primary)]">{{ getSelectedNodeLabel() }}</span>
+              } @else {
+                <span class="text-indigo-300 font-bold">{{ selectedNodeIds().length }} Boxes Selected</span>
+                <span class="text-[9px] px-1 py-0.2 rounded bg-indigo-500/20 text-indigo-300 font-sans">Ctrl+Click</span>
+              }
             </div>
 
             <!-- Outgoing Indicator (Cyan) -->
-            <div class="flex items-center space-x-1.5 font-medium text-cyan-400" title="Outgoing connections: files this file calls or depends on">
+            <div class="flex items-center space-x-1.5 font-medium text-cyan-400" title="Outgoing connections: files called or depended on">
               <span class="w-2.5 h-2.5 rounded-full bg-cyan-400"></span>
-              <span>Outgoing (Dependencies):</span>
+              <span>Outgoing:</span>
               <span class="px-1.5 py-0.2 rounded bg-cyan-500/20 text-cyan-300 font-mono text-[11px] font-bold">{{ outgoingCount() }}</span>
             </div>
 
             <span class="text-[var(--border-subtle)]">|</span>
 
             <!-- Incoming Indicator (Purple) -->
-            <div class="flex items-center space-x-1.5 font-medium text-purple-400" title="Incoming connections: files that call or test this file">
+            <div class="flex items-center space-x-1.5 font-medium text-purple-400" title="Incoming connections: files that call or test these boxes">
               <span class="w-2.5 h-2.5 rounded-full bg-purple-400"></span>
-              <span>Incoming (Dependents):</span>
+              <span>Incoming:</span>
               <span class="px-1.5 py-0.2 rounded bg-purple-500/20 text-purple-300 font-mono text-[11px] font-bold">{{ incomingCount() }}</span>
             </div>
 
+            <span class="text-[var(--border-subtle)]">|</span>
+
+            <!-- Invert Highlight Button -->
+            <button 
+              (click)="toggleInvertHighlight()"
+              [class.bg-amber-500/25]="isHighlightInverted()"
+              [class.text-amber-300]="isHighlightInverted()"
+              [class.border-amber-500/50]="isHighlightInverted()"
+              [class.bg-[var(--bg-canvas)]]="!isHighlightInverted()"
+              [class.text-[var(--text-secondary)]]="!isHighlightInverted()"
+              [class.border-[var(--border-subtle)]]="!isHighlightInverted()"
+              class="flex items-center space-x-1 px-2 py-0.5 rounded border text-[10px] font-semibold transition-colors cursor-pointer"
+              [title]="isHighlightInverted() ? 'Reset inversion (Show original highlight)' : 'Invert highlight: hide highlighted boxes and unhide dimmed ones'">
+              <svg class="w-3.5 h-3.5 text-amber-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M7 16V4m0 0L3 8m4-4l4 4m6 4v12m0 0l4-4m-4 4l-4-4"></path>
+              </svg>
+              <span>{{ isHighlightInverted() ? 'Inverted (On)' : 'Invert' }}</span>
+            </button>
+
+            <!-- Reset Selection Button -->
             <button 
               (click)="deselectAll()"
-              class="ml-1 p-1 rounded hover:bg-[var(--bg-surface-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+              class="ml-0.5 p-1 rounded hover:bg-[var(--bg-surface-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
               title="Reset highlight (Show all)">
               <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <line x1="18" y1="6" x2="6" y2="18"></line>
@@ -301,7 +327,7 @@ export interface HoveredEdgeInfo {
           </div>
         }
 
-        <!-- Legend Overlay with Hint -->
+        <!-- Legend Overlay with Keyboard Hint -->
         <div class="absolute bottom-3 left-3 z-10 flex flex-wrap items-center gap-3 bg-[var(--bg-surface-elevated)]/95 border border-[var(--border-default)] px-3 py-1.5 rounded-md text-[10px] text-[var(--text-secondary)] backdrop-blur-md shadow-lg">
           <div class="flex items-center space-x-1.5">
             <span class="w-2.5 h-2.5 rounded-sm bg-emerald-500"></span>
@@ -328,11 +354,16 @@ export interface HoveredEdgeInfo {
             <span class="w-2.5 h-0.5 bg-purple-400"></span>
             <span>Incoming (Purple)</span>
           </div>
+          <span class="text-[var(--border-default)]">|</span>
+          <div class="flex items-center space-x-1 text-indigo-400 font-mono text-[9px]">
+            <kbd class="px-1 py-0.2 rounded bg-[var(--bg-canvas)] border border-[var(--border-subtle)]">Ctrl</kbd>
+            <span>+ Click to multi-select</span>
+          </div>
         </div>
 
       </div>
 
-      <!-- Right Inspector Panel (Selected Node OR Selected Edge Details) -->
+      <!-- Right Inspector Panel (Selected Node Details) -->
       @if (state.selectedNode(); as node) {
         <div class="w-80 h-full border-l border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 flex flex-col justify-between shrink-0 overflow-y-auto">
           
@@ -426,125 +457,6 @@ export interface HoveredEdgeInfo {
           }
 
         </div>
-      } @else if (selectedEdge(); as edge) {
-        <!-- Selected Edge Persistent Details Panel -->
-        <div class="w-84 md:w-92 h-full border-l border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 flex flex-col justify-between shrink-0 overflow-y-auto">
-          
-          <div class="space-y-4">
-            <!-- Header -->
-            <div class="flex items-start justify-between pb-3 border-b border-[var(--border-subtle)]">
-              <div>
-                <div class="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-1">
-                  Connection Link
-                </div>
-                <div class="flex items-center space-x-2">
-                  <span class="px-2 py-0.5 rounded text-[10px] font-bold tracking-wide uppercase border"
-                    [ngClass]="getRelationshipBadgeClass(edge.relationshipType)">
-                    {{ edge.relationshipType }}
-                  </span>
-                </div>
-              </div>
-
-              <button 
-                (click)="deselectAll()"
-                class="p-1 rounded hover:bg-[var(--bg-surface-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer">
-                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <line x1="18" y1="6" x2="6" y2="18"></line>
-                  <line x1="6" y1="6" x2="18" y2="18"></line>
-                </svg>
-              </button>
-            </div>
-
-            <!-- Connected Endpoints -->
-            <div class="space-y-2">
-              <div class="text-[10px] font-semibold text-[var(--text-muted)] uppercase tracking-wider">Connected Files</div>
-              
-              <!-- Source -->
-              <div class="p-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)] space-y-1">
-                <div class="flex items-center justify-between text-[10px]">
-                  <span class="text-indigo-400 font-semibold uppercase">Source File</span>
-                  @if (edge.evidence?.lineNumber) {
-                    <span class="font-mono text-[var(--text-muted)]">Line {{ edge.evidence?.lineNumber }}</span>
-                  }
-                </div>
-                <div class="font-mono text-xs font-semibold text-[var(--text-primary)] break-all">
-                  {{ edge.sourceLabel }}
-                </div>
-                <div class="text-[10px] text-[var(--text-muted)] break-all font-mono">
-                  {{ edge.sourceId }}
-                </div>
-                <button 
-                  (click)="inspectEdgeInDiff(edge, 'source')"
-                  class="mt-1 text-[11px] text-indigo-400 hover:text-indigo-300 font-medium flex items-center space-x-1 cursor-pointer">
-                  <span>Open in Diff</span>
-                  <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <polyline points="9 18 15 12 9 6"></polyline>
-                  </svg>
-                </button>
-              </div>
-
-              <!-- Target -->
-              <div class="p-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)] space-y-1">
-                <div class="flex items-center justify-between text-[10px]">
-                  <span class="text-emerald-400 font-semibold uppercase">Target File</span>
-                </div>
-                <div class="font-mono text-xs font-semibold text-[var(--text-primary)] break-all">
-                  {{ edge.targetLabel }}
-                </div>
-                <div class="text-[10px] text-[var(--text-muted)] break-all font-mono">
-                  {{ edge.targetId }}
-                </div>
-                <button 
-                  (click)="inspectEdgeInDiff(edge, 'target')"
-                  class="mt-1 text-[11px] text-emerald-400 hover:text-emerald-300 font-medium flex items-center space-x-1 cursor-pointer">
-                  <span>Open in Diff</span>
-                  <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <polyline points="9 18 15 12 9 6"></polyline>
-                  </svg>
-                </button>
-              </div>
-            </div>
-
-            <!-- Connection Mechanism -->
-            <div class="space-y-1.5">
-              <div class="text-[10px] font-semibold text-[var(--text-muted)] uppercase tracking-wider">How Connection Was Established</div>
-              <div class="p-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs text-[var(--text-secondary)] leading-relaxed">
-                {{ edge.evidence?.reason || edge.description || 'Static code relationship identified via syntax tree' }}
-              </div>
-            </div>
-
-            <!-- Code Snippet -->
-            <div class="space-y-1.5">
-              <div class="flex items-center justify-between text-[10px] text-[var(--text-muted)]">
-                <span class="font-semibold uppercase tracking-wider">Connected Code Snippet</span>
-                @if (edge.evidence?.lineNumber) {
-                  <span class="font-mono text-indigo-400">Line {{ edge.evidence?.lineNumber }}</span>
-                }
-              </div>
-
-              @if (edge.evidence?.codeSnippet) {
-                <pre class="font-mono text-[11px] p-2.5 rounded-lg bg-black/60 border border-[var(--border-subtle)] text-emerald-300 overflow-x-auto whitespace-pre-wrap select-all font-medium leading-normal"><code>{{ edge.evidence?.codeSnippet }}</code></pre>
-              } @else {
-                <div class="font-mono text-[11px] p-2.5 rounded-lg bg-black/40 border border-[var(--border-subtle)] text-[var(--text-muted)] italic">
-                  Dependency declared in file structure.
-                </div>
-              }
-            </div>
-
-          </div>
-
-          <!-- Bottom Action -->
-          <button 
-            (click)="inspectEdgeInDiff(edge, 'source')"
-            class="w-full mt-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium text-xs flex items-center justify-center space-x-1.5 transition-colors shadow-sm cursor-pointer">
-            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
-              <polyline points="14 2 14 8 20 8"></polyline>
-            </svg>
-            <span>Inspect Source in Diff Viewer</span>
-          </button>
-
-        </div>
       }
 
     </div>
@@ -563,7 +475,11 @@ export class GraphComponent implements OnInit, OnDestroy {
   // Test lines visibility toggle
   public hideTestLines = signal<boolean>(false);
 
-  // Connection counters for currently focused node
+  // Multi-Selection State
+  public selectedNodeIds = signal<string[]>([]);
+  public isHighlightInverted = signal<boolean>(false);
+
+  // Connection counters for currently focused node(s)
   public incomingCount = signal<number>(0);
   public outgoingCount = signal<number>(0);
 
@@ -581,6 +497,15 @@ export class GraphComponent implements OnInit, OnDestroy {
       const comp = this.state.currentComparison();
       if (comp && this.cy) {
         this.renderGraph();
+      }
+    });
+
+    // Automatically zoom and highlight when navigated from Change Explorer
+    effect(() => {
+      const targetNodeId = this.state.targetGraphNodeId();
+      if (targetNodeId && this.cy) {
+        this.focusAndZoomNode(targetNodeId);
+        this.state.targetGraphNodeId.set(null);
       }
     });
   }
@@ -601,7 +526,6 @@ export class GraphComponent implements OnInit, OnDestroy {
       container: this.cyContainer.nativeElement,
       boxSelectionEnabled: false,
       autounselectify: false,
-      // By default in 'pan' mode: nodes cannot be grabbed individually
       autoungrabify: true,
       userPanningEnabled: true,
       style: [
@@ -721,6 +645,15 @@ export class GraphComponent implements OnInit, OnDestroy {
             'border-width': 3.0
           }
         },
+        // Generic Highlighted Element
+        {
+          selector: 'node.highlighted',
+          style: {
+            'border-color': '#818cf8',
+            'border-width': 2.5,
+            'opacity': 1.0
+          }
+        },
         // Base Edges (Solid 2.5px width)
         {
           selector: 'edge',
@@ -803,13 +736,25 @@ export class GraphComponent implements OnInit, OnDestroy {
             'z-index': 9999
           }
         },
+        // INTERNAL Edge (between multiple selected boxes)
+        {
+          selector: 'edge.edge-internal',
+          style: {
+            'line-color': '#6366f1',
+            'target-arrow-color': '#6366f1',
+            'width': 3.5,
+            'opacity': 1.0,
+            'arrow-scale': 1.25,
+            'z-index': 9999
+          }
+        },
         // Generic Highlighted Edge
         {
           selector: 'edge.highlighted',
           style: {
             'line-color': '#818cf8',
             'target-arrow-color': '#818cf8',
-            'width': 3.5,
+            'width': 3.0,
             'opacity': 1.0,
             'z-index': 9998
           }
@@ -827,7 +772,7 @@ export class GraphComponent implements OnInit, OnDestroy {
             'underlay-opacity': 0.25
           }
         },
-        // DIMMED ELEMENTS: Unrelated edges turn completely dark, zero colored hue!
+        // DIMMED ELEMENTS: Unrelated edges turn dark
         {
           selector: 'edge.dimmed',
           style: {
@@ -848,14 +793,34 @@ export class GraphComponent implements OnInit, OnDestroy {
       ]
     });
 
-    // Node Selection Handler
+    // Node Selection Handler (Supports Ctrl + Click Multi-Select!)
     this.cy.on('tap', 'node', (evt: EventObject) => {
       const node = evt.target;
       const data = node.data();
-      const depNode = this.state.currentComparison()?.graphNodes.find(n => n.id === data.id);
-      this.selectedEdge.set(null);
-      this.state.selectNode(depNode || null);
-      this.highlightNeighborhood(node);
+      const isCtrl = evt.originalEvent?.ctrlKey || evt.originalEvent?.metaKey || evt.originalEvent?.shiftKey;
+
+      if (isCtrl) {
+        const current = this.selectedNodeIds();
+        if (current.includes(data.id)) {
+          const next = current.filter(id => id !== data.id);
+          this.selectedNodeIds.set(next);
+          if (next.length === 0) {
+            this.deselectAll();
+          } else {
+            this.highlightMultiNeighborhood(next);
+          }
+        } else {
+          const next = [...current, data.id];
+          this.selectedNodeIds.set(next);
+          this.highlightMultiNeighborhood(next);
+        }
+      } else {
+        this.selectedNodeIds.set([data.id]);
+        const depNode = this.state.currentComparison()?.graphNodes.find(n => n.id === data.id);
+        this.selectedEdge.set(null);
+        this.state.selectNode(depNode || null);
+        this.highlightMultiNeighborhood([data.id]);
+      }
     });
 
     // Edge Hover Handlers
@@ -892,11 +857,9 @@ export class GraphComponent implements OnInit, OnDestroy {
     if (!this.cy) return;
 
     if (mode === 'pan') {
-      // In Pan Canvas mode: Dragging moves the whole canvas. Individual boxes are ungrabified
       this.cy.autoungrabify(true);
       this.cy.userPanningEnabled(true);
     } else {
-      // In Move Boxes mode: User can drag individual boxes to customize positions
       this.cy.autoungrabify(false);
       this.cy.userPanningEnabled(true);
     }
@@ -913,14 +876,45 @@ export class GraphComponent implements OnInit, OnDestroy {
       this.cy.edges('[relation = "TESTS"]').removeClass('test-hidden');
     }
 
-    // Refresh active neighborhood highlight if a node is currently selected
-    const selectedNodeId = this.state.selectedNode()?.id;
-    if (selectedNodeId) {
-      const cyNode = this.cy.getElementById(selectedNodeId);
-      if (cyNode && cyNode.length > 0) {
-        this.highlightNeighborhood(cyNode);
-      }
+    if (this.selectedNodeIds().length > 0) {
+      this.highlightMultiNeighborhood(this.selectedNodeIds());
     }
+  }
+
+  public toggleInvertHighlight(): void {
+    if (!this.cy) return;
+    const next = !this.isHighlightInverted();
+    this.isHighlightInverted.set(next);
+
+    const allNodes = this.cy.nodes('node:not([nodeType = "Folder"])');
+    const allEdges = this.cy.edges();
+
+    allNodes.each((node: any) => {
+      if (node.hasClass('dimmed')) {
+        node.removeClass('dimmed');
+        node.addClass('highlighted');
+      } else {
+        node.addClass('dimmed');
+        node.removeClass('highlighted node-selected-focus node-outgoing-target node-incoming-source');
+      }
+    });
+
+    allEdges.each((edge: any) => {
+      if (edge.hasClass('dimmed')) {
+        edge.removeClass('dimmed');
+        edge.addClass('highlighted');
+      } else {
+        edge.addClass('dimmed');
+        edge.removeClass('highlighted edge-outgoing edge-incoming edge-internal');
+      }
+    });
+  }
+
+  public getSelectedNodeLabel(): string {
+    const firstId = this.selectedNodeIds()[0];
+    if (!firstId) return '';
+    const node = this.state.currentComparison()?.graphNodes.find(n => n.id === firstId);
+    return node?.label || this.getBasename(firstId);
   }
 
   public deselectAll(): void {
@@ -929,10 +923,37 @@ export class GraphComponent implements OnInit, OnDestroy {
       this.hoverTimeout = null;
     }
     this.isCardPinned.set(false);
+    this.isHighlightInverted.set(false);
+    this.selectedNodeIds.set([]);
     this.clearHighlight();
     this.state.selectNode(null);
     this.selectedEdge.set(null);
     this.hoveredEdge.set(null);
+  }
+
+  public focusAndZoomNode(nodeId: string): void {
+    if (!this.cy) return;
+
+    // Find node by ID or FilePath
+    let cyNode = this.cy.getElementById(nodeId);
+    if (!cyNode || cyNode.length === 0) {
+      cyNode = this.cy.nodes().filter((n: any) => n.data('id') === nodeId || n.data('filePath') === nodeId);
+    }
+
+    if (cyNode && cyNode.length > 0) {
+      const id = cyNode.id();
+      this.selectedNodeIds.set([id]);
+      const depNode = this.state.currentComparison()?.graphNodes.find(n => n.id === id);
+      if (depNode) this.state.selectNode(depNode);
+      this.highlightMultiNeighborhood([id]);
+
+      // Smooth zoom and center animation
+      this.cy.animate({
+        center: { eles: cyNode },
+        zoom: 1.5,
+        duration: 450
+      });
+    }
   }
 
   private renderGraph(): void {
@@ -951,6 +972,7 @@ export class GraphComponent implements OnInit, OnDestroy {
         data: {
           id: node.id,
           label: node.label,
+          filePath: node.filePath,
           parent: node.parentId || undefined,
           changeStatus: node.changeStatus,
           nodeType: node.nodeType,
@@ -987,9 +1009,8 @@ export class GraphComponent implements OnInit, OnDestroy {
   }
 
   private handleEdgeHover(edge: any, evt: EventObject): void {
-    // If card is already pinned by a click, don't close or replace it
     if (this.isCardPinned()) return;
-    if (this.state.selectedNode()) return;
+    if (this.selectedNodeIds().length > 0) return;
 
     if (this.hoverTimeout) {
       clearTimeout(this.hoverTimeout);
@@ -1027,10 +1048,8 @@ export class GraphComponent implements OnInit, OnDestroy {
   }
 
   private handleEdgeMouseOut(edge: any): void {
-    // If card is pinned by click, do NOT close it on mouseout
     if (this.isCardPinned()) return;
 
-    // Grace period so user can smoothly move cursor into the hover card
     this.hoverTimeout = setTimeout(() => {
       if (!this.isCardPinned()) {
         edge.removeClass('edge-hovered');
@@ -1087,7 +1106,6 @@ export class GraphComponent implements OnInit, OnDestroy {
       targetFile
     };
 
-    // PIN THE CARD IN PLACE!
     this.isCardPinned.set(true);
     this.hoveredEdge.set(info);
     this.updateTooltipPosition(evt);
@@ -1111,11 +1129,9 @@ export class GraphComponent implements OnInit, OnDestroy {
     let x = renderedPos.x + 16;
     let y = renderedPos.y + 16;
 
-    // Flip to left if near right edge
     if (x + tooltipWidth > containerWidth - 20) {
       x = renderedPos.x - tooltipWidth - 16;
     }
-    // Flip upwards if near bottom edge
     if (y + tooltipHeight > containerHeight - 20) {
       y = renderedPos.y - tooltipHeight - 16;
     }
@@ -1197,55 +1213,63 @@ export class GraphComponent implements OnInit, OnDestroy {
     }
   }
 
-  private highlightNeighborhood(node: any): void {
-    if (!this.cy) return;
+  public highlightMultiNeighborhood(nodeIds: string[]): void {
+    if (!this.cy || nodeIds.length === 0) return;
     this.clearHighlight();
+    this.isHighlightInverted.set(false);
 
-    // If folder compound node was clicked, highlight it and its immediate children
-    if (node.data('nodeType') === 'Folder' || node.isParent()) {
-      const descendants = node.descendants();
-      const active = node.add(descendants).add(node.ancestors());
-      this.cy.elements().not(active).filter('node:not([nodeType = "Folder"]), edge').addClass('dimmed');
-      node.addClass('node-selected-focus');
-      return;
+    // Collect all selected nodes in cytoscape
+    const focusNodes = this.cy.collection();
+    for (const id of nodeIds) {
+      const n = this.cy.getElementById(id);
+      if (n && n.length > 0) focusNodes.merge(n);
     }
 
-    // 1. Separate outgoing (dependencies) vs incoming (dependents)
-    const allOutgoing = node.outgoers('edge');
-    const allIncoming = node.incomers('edge');
+    if (focusNodes.length === 0) return;
 
-    // Respect test lines visibility setting
-    const activeOutgoing = this.hideTestLines() ? allOutgoing.filter('[relation != "TESTS"]') : allOutgoing;
-    const activeIncoming = this.hideTestLines() ? allIncoming.filter('[relation != "TESTS"]') : allIncoming;
+    // Filter folder nodes
+    const fileFocusNodes = focusNodes.filter('[nodeType != "Folder"]');
 
-    const outgoingTargets = activeOutgoing.targets();
-    const incomingSources = activeIncoming.sources();
+    // 1. Separate Outgoing and Incoming across ALL selected nodes
+    const allOutgoers = fileFocusNodes.outgoers('edge');
+    const allIncomers = fileFocusNodes.incomers('edge');
 
-    this.outgoingCount.set(activeOutgoing.length);
-    this.incomingCount.set(activeIncoming.length);
+    const activeOut = this.hideTestLines() ? allOutgoers.filter('[relation != "TESTS"]') : allOutgoers;
+    const activeIn = this.hideTestLines() ? allIncomers.filter('[relation != "TESTS"]') : allIncomers;
+
+    // Internal edges: between selected nodes
+    const internalEdges = activeOut.intersect(activeIn);
+    const pureOutgoing = activeOut.not(internalEdges);
+    const pureIncoming = activeIn.not(internalEdges);
+
+    const outgoingTargets = pureOutgoing.targets().not(fileFocusNodes);
+    const incomingSources = pureIncoming.sources().not(fileFocusNodes);
+
+    this.outgoingCount.set(pureOutgoing.length);
+    this.incomingCount.set(pureIncoming.length);
 
     // 2. Dim EVERY other edge and non-folder node in the whole canvas
-    // First, dim all edges except active outgoing & incoming
-    const activeEdges = activeOutgoing.add(activeIncoming);
-    this.cy.edges().not(activeEdges).addClass('dimmed');
+    const allActiveEdges = pureOutgoing.add(pureIncoming).add(internalEdges);
+    this.cy.edges().not(allActiveEdges).addClass('dimmed');
 
-    // Dim all nodes except self, incoming sources, outgoing targets, and compound folders
-    const activeNodes = node.add(outgoingTargets).add(incomingSources);
-    const activeNodesWithAncestors = activeNodes.add(activeNodes.ancestors());
-    this.cy.nodes('node:not([nodeType = "Folder"])').not(activeNodesWithAncestors).addClass('dimmed');
+    const allActiveNodes = fileFocusNodes.add(outgoingTargets).add(incomingSources);
+    const allActiveWithAncestors = allActiveNodes.add(allActiveNodes.ancestors());
+    this.cy.nodes('node:not([nodeType = "Folder"])').not(allActiveWithAncestors).addClass('dimmed');
 
     // 3. Highlight with distinct colors:
-    // Outgoing edges and targets = CYAN (#06b6d4)
-    activeOutgoing.addClass('edge-outgoing');
+    // Outgoing = CYAN
+    pureOutgoing.addClass('edge-outgoing');
     outgoingTargets.addClass('node-outgoing-target');
 
-    // Incoming edges and sources = PURPLE (#a855f7)
-    activeIncoming.addClass('edge-incoming');
+    // Incoming = PURPLE
+    pureIncoming.addClass('edge-incoming');
     incomingSources.addClass('node-incoming-source');
 
-    // Selected central node
-    node.addClass('node-selected-focus');
-    node.select();
+    // Internal = ELECTRIC INDIGO
+    internalEdges.addClass('edge-internal');
+
+    // Focus nodes = WHITE / GLOW
+    fileFocusNodes.addClass('node-selected-focus');
   }
 
   private highlightEdgeNeighborhood(edge: any): void {
@@ -1268,7 +1292,7 @@ export class GraphComponent implements OnInit, OnDestroy {
   public clearHighlight(): void {
     if (!this.cy) return;
     this.cy.elements().removeClass(
-      'highlighted dimmed edge-hovered connected-hover edge-incoming edge-outgoing node-incoming-source node-outgoing-target node-selected-focus'
+      'highlighted dimmed edge-hovered connected-hover edge-incoming edge-outgoing edge-internal node-incoming-source node-outgoing-target node-selected-focus'
     );
     this.incomingCount.set(0);
     this.outgoingCount.set(0);

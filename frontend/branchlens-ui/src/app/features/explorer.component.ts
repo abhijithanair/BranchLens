@@ -51,11 +51,11 @@ interface SplitDiffRow {
           <div class="flex items-center space-x-1 overflow-x-auto pb-0.5 text-[11px]">
             @for (f of filters; track f) {
               <button 
-                (click)="activeFilter.set(f)"
-                [class.bg-indigo-600]="activeFilter() === f"
-                [class.text-white]="activeFilter() === f"
-                [class.bg-[var(--bg-canvas)]]="activeFilter() !== f"
-                [class.text-[var(--text-secondary)]]="activeFilter() !== f"
+                (click)="toggleFilter(f)"
+                [class.bg-indigo-600]="isFilterActive(f)"
+                [class.text-white]="isFilterActive(f)"
+                [class.bg-[var(--bg-canvas)]]="!isFilterActive(f)"
+                [class.text-[var(--text-secondary)]]="!isFilterActive(f)"
                 class="px-2 py-0.5 rounded text-[10px] font-medium border border-[var(--border-subtle)] transition-all whitespace-nowrap">
                 {{ f }}
               </button>
@@ -268,9 +268,9 @@ interface SplitDiffRow {
 
               <!-- Focus in Graph -->
               <button 
-                (click)="state.setWorkspace('graph')"
-                title="Focus node in Dependency Graph"
-                class="px-2.5 py-1 rounded bg-[var(--bg-canvas)] hover:bg-[var(--bg-surface-elevated)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] flex items-center space-x-1.5 transition-colors">
+                (click)="state.focusFileInGraph(file.path)"
+                title="Focus and zoom on this box in Dependency Graph"
+                class="px-2.5 py-1 rounded bg-[var(--bg-canvas)] hover:bg-[var(--bg-surface-elevated)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] flex items-center space-x-1.5 transition-colors cursor-pointer">
                 <svg class="w-3.5 h-3.5 text-indigo-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                   <circle cx="18" cy="5" r="3"></circle>
                   <circle cx="6" cy="12" r="3"></circle>
@@ -422,7 +422,9 @@ interface SplitDiffRow {
                 <div class="space-y-1">
                   @for (sym of file.symbols; track sym.id) {
                     <div 
-                      class="p-1.5 rounded hover:bg-[var(--bg-surface-elevated)] transition-colors text-xs flex items-center space-x-2 group">
+                      (click)="state.focusFileInGraph(file.path)"
+                      class="p-1.5 rounded hover:bg-[var(--bg-surface-elevated)] transition-colors text-xs flex items-center space-x-2 group cursor-pointer"
+                      title="Click to view and zoom in Dependency Graph">
                       <span 
                         [class.bg-amber-500-20]="sym.kind === 'Class'"
                         [class.text-amber-400]="sym.kind === 'Class'"
@@ -524,7 +526,7 @@ interface SplitDiffRow {
 })
 export class ExplorerComponent {
   public searchQuery = '';
-  public activeFilter = signal<FilterType>('All');
+  public activeFilters = signal<Set<FilterType>>(new Set(['All']));
   public filters: FilterType[] = ['All', 'Uncovered', 'Modified', 'Added', 'Deleted', 'Tests', 'Uncommitted'];
   public viewMode = signal<ViewMode>('unified');
   
@@ -537,6 +539,32 @@ export class ExplorerComponent {
   private diffCache = new Map<string, string>();
   private activeRequestId = 0;
 
+  public isFilterActive(f: FilterType): boolean {
+    return this.activeFilters().has(f);
+  }
+
+  public toggleFilter(f: FilterType): void {
+    if (f === 'All') {
+      this.activeFilters.set(new Set(['All']));
+      return;
+    }
+
+    const current = new Set(this.activeFilters());
+    current.delete('All');
+
+    if (current.has(f)) {
+      current.delete(f);
+    } else {
+      current.add(f);
+    }
+
+    if (current.size === 0) {
+      current.add('All');
+    }
+
+    this.activeFilters.set(current);
+  }
+
   public filteredFiles = computed(() => {
     const comp = this.state.currentComparison();
     if (!comp) return [];
@@ -547,17 +575,43 @@ export class ExplorerComponent {
       files = files.filter(f => f.path.toLowerCase().includes(q));
     }
 
-    const filter = this.activeFilter();
-    switch (filter) {
-      case 'Uncovered': return files.filter(f => !f.isTestFile && ((f.coverage?.uncoveredLinesCount ?? 0) > 0 || !f.hasTests));
-      case 'Added': return files.filter(f => f.status === 'Added');
-      case 'Modified': return files.filter(f => f.status === 'Modified');
-      case 'Deleted': return files.filter(f => f.status === 'Deleted');
-      case 'Tests': return files.filter(f => f.isTestFile);
-      case 'Uncommitted': return files.filter(f => f.isUncommitted);
-      default: return files;
+    const active = this.activeFilters();
+    if (active.has('All')) {
+      return files;
     }
+
+    return files.filter(f => {
+      for (const filter of active) {
+        if (this.matchesFilter(f, filter)) {
+          return true;
+        }
+      }
+      return false;
+    });
   });
+
+  private matchesFilter(f: ChangedFile, filter: FilterType): boolean {
+    switch (filter) {
+      case 'Uncovered':
+        if (f.isTestFile) return false;
+        if (f.coverage) {
+          return f.coverage.coveragePercentage < 100 && f.coverage.uncoveredLinesCount > 0;
+        }
+        return !f.hasTests && (f.linesAdded > 0 || f.linesDeleted > 0);
+      case 'Added':
+        return f.status === 'Added';
+      case 'Modified':
+        return f.status === 'Modified';
+      case 'Deleted':
+        return f.status === 'Deleted';
+      case 'Tests':
+        return f.isTestFile;
+      case 'Uncommitted':
+        return f.isUncommitted;
+      default:
+        return true;
+    }
+  }
 
   constructor(
     public state: StateService,
