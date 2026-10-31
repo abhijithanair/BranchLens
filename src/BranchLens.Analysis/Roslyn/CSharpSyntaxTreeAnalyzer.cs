@@ -82,6 +82,18 @@ public class CSharpSyntaxTreeAnalyzer
         return result;
     }
 
+    public static bool IsBuiltInType(string name)
+    {
+        return name is "string" or "int" or "bool" or "long" or "double" or "float" or "object" or "decimal"
+            or "byte" or "char" or "short" or "uint" or "ulong" or "ushort" or "sbyte" or "void" or "Task"
+            or "Action" or "Func" or "Nullable" or "ValueTask" or "Guid" or "DateTime" or "DateTimeOffset"
+            or "TimeSpan" or "DateOnly" or "TimeOnly" or "CancellationToken" or "Console" or "Math" or "Convert"
+            or "Array" or "List" or "Dictionary" or "HashSet" or "IEnumerable" or "IReadOnlyList" or "ICollection"
+            or "IList" or "IDictionary" or "ISet" or "var" or "dynamic" or "Exception" or "StringBuilder"
+            or "Stream" or "MemoryStream" or "JsonDocument" or "JsonElement" or "Type" or "Uri" or "Boolean"
+            or "Int32" or "Int64" or "String" or "Single" or "Double" or "Decimal" or "Byte" or "Char";
+    }
+
     private class SyntaxTreeWalker : CSharpSyntaxWalker
     {
         private readonly string _filePath;
@@ -278,23 +290,27 @@ public class CSharpSyntaxTreeAnalyzer
                     {
                         var paramTypeName = GetSimpleTypeName(param.Type);
                         _currentType.FieldTypeMap[param.Identifier.Text] = paramTypeName;
-                        _currentType.ReferencedTypeNames.Add(paramTypeName);
 
-                        var paramLineIndex = param.GetLocation().GetLineSpan().StartLinePosition.Line;
-                        var paramLineText = GetSourceLine(node.SyntaxTree, paramLineIndex);
-                        if (string.IsNullOrWhiteSpace(paramLineText))
+                        if (!IsBuiltInType(paramTypeName))
                         {
-                            paramLineText = param.ToString();
+                            _currentType.ReferencedTypeNames.Add(paramTypeName);
+
+                            var paramLineIndex = param.GetLocation().GetLineSpan().StartLinePosition.Line;
+                            var paramLineText = GetSourceLine(node.SyntaxTree, paramLineIndex);
+                            if (string.IsNullOrWhiteSpace(paramLineText))
+                            {
+                                paramLineText = param.ToString();
+                            }
+
+                            _currentType.Evidences.Add(new MemberEvidence
+                            {
+                                TargetTypeName = paramTypeName,
+                                Relationship = RelationshipType.DEPENDS_ON,
+                                LineNumber = paramLineIndex + 1,
+                                CodeSnippet = paramLineText,
+                                Reason = $"Dependency injected via constructor parameter '{param.Identifier.Text}' ({paramTypeName})"
+                            });
                         }
-
-                        _currentType.Evidences.Add(new MemberEvidence
-                        {
-                            TargetTypeName = paramTypeName,
-                            Relationship = RelationshipType.DEPENDS_ON,
-                            LineNumber = paramLineIndex + 1,
-                            CodeSnippet = paramLineText,
-                            Reason = $"Dependency injected via constructor parameter '{param.Identifier.Text}' ({paramTypeName})"
-                        });
                     }
                 }
 
@@ -342,8 +358,9 @@ public class CSharpSyntaxTreeAnalyzer
                     lineText = $"{retType} {node.Identifier.Text}{node.ParameterList}";
                 }
 
-                if (!string.IsNullOrEmpty(retType) && retType != "void" && retType != "Task")
+                if (!string.IsNullOrEmpty(retType) && !IsBuiltInType(retType))
                 {
+                    _currentType.ReferencedTypeNames.Add(retType);
                     _currentType.Evidences.Add(new MemberEvidence
                     {
                         TargetTypeName = retType,
@@ -359,18 +376,21 @@ public class CSharpSyntaxTreeAnalyzer
                     if (param.Type != null)
                     {
                         var paramTypeName = GetSimpleTypeName(param.Type);
-                        _currentType.ReferencedTypeNames.Add(paramTypeName);
-
-                        var pLineIndex = param.GetLocation().GetLineSpan().StartLinePosition.Line;
-                        var pLineText = GetSourceLine(node.SyntaxTree, pLineIndex);
-                        _currentType.Evidences.Add(new MemberEvidence
+                        if (!string.IsNullOrWhiteSpace(paramTypeName) && !IsBuiltInType(paramTypeName))
                         {
-                            TargetTypeName = paramTypeName,
-                            Relationship = RelationshipType.DEPENDS_ON,
-                            LineNumber = pLineIndex + 1,
-                            CodeSnippet = string.IsNullOrWhiteSpace(pLineText) ? param.ToString() : pLineText,
-                            Reason = $"Method '{node.Identifier.Text}' parameter '{param.Identifier.Text}' references '{paramTypeName}'"
-                        });
+                            _currentType.ReferencedTypeNames.Add(paramTypeName);
+
+                            var pLineIndex = param.GetLocation().GetLineSpan().StartLinePosition.Line;
+                            var pLineText = GetSourceLine(node.SyntaxTree, pLineIndex);
+                            _currentType.Evidences.Add(new MemberEvidence
+                            {
+                                TargetTypeName = paramTypeName,
+                                Relationship = RelationshipType.DEPENDS_ON,
+                                LineNumber = pLineIndex + 1,
+                                CodeSnippet = string.IsNullOrWhiteSpace(pLineText) ? param.ToString() : pLineText,
+                                Reason = $"Method '{node.Identifier.Text}' parameter '{param.Identifier.Text}' references '{paramTypeName}'"
+                            });
+                        }
                     }
                 }
 
@@ -559,18 +579,21 @@ public class CSharpSyntaxTreeAnalyzer
                     Signature = $"{propTypeName} {node.Identifier.Text}"
                 });
 
-                _currentType.ReferencedTypeNames.Add(propTypeName);
-
-                var lineIndex = node.GetLocation().GetLineSpan().StartLinePosition.Line;
-                var lineText = GetSourceLine(node.SyntaxTree, lineIndex);
-                _currentType.Evidences.Add(new MemberEvidence
+                if (!string.IsNullOrWhiteSpace(propTypeName) && !IsBuiltInType(propTypeName))
                 {
-                    TargetTypeName = propTypeName,
-                    Relationship = RelationshipType.DEPENDS_ON,
-                    LineNumber = lineIndex + 1,
-                    CodeSnippet = string.IsNullOrWhiteSpace(lineText) ? $"{propTypeName} {node.Identifier.Text}" : lineText,
-                    Reason = $"Property '{node.Identifier.Text}' references type '{propTypeName}'"
-                });
+                    _currentType.ReferencedTypeNames.Add(propTypeName);
+
+                    var lineIndex = node.GetLocation().GetLineSpan().StartLinePosition.Line;
+                    var lineText = GetSourceLine(node.SyntaxTree, lineIndex);
+                    _currentType.Evidences.Add(new MemberEvidence
+                    {
+                        TargetTypeName = propTypeName,
+                        Relationship = RelationshipType.DEPENDS_ON,
+                        LineNumber = lineIndex + 1,
+                        CodeSnippet = string.IsNullOrWhiteSpace(lineText) ? $"{propTypeName} {node.Identifier.Text}" : lineText,
+                        Reason = $"Property '{node.Identifier.Text}' references type '{propTypeName}'"
+                    });
+                }
             }
 
             base.VisitPropertyDeclaration(node);
@@ -581,19 +604,22 @@ public class CSharpSyntaxTreeAnalyzer
             if (_currentType != null && node.Type != null)
             {
                 var instantiatedName = GetSimpleTypeName(node.Type);
-                _currentType.InstantiatedTypeNames.Add(instantiatedName);
-
-                var lineIndex = node.GetLocation().GetLineSpan().StartLinePosition.Line;
-                var lineText = GetSourceLine(node.SyntaxTree, lineIndex);
-
-                _currentType.Evidences.Add(new MemberEvidence
+                if (!string.IsNullOrWhiteSpace(instantiatedName) && !IsBuiltInType(instantiatedName))
                 {
-                    TargetTypeName = instantiatedName,
-                    Relationship = RelationshipType.CALLS,
-                    LineNumber = lineIndex + 1,
-                    CodeSnippet = string.IsNullOrWhiteSpace(lineText) ? node.ToString() : lineText,
-                    Reason = $"Instantiates object of type '{instantiatedName}'"
-                });
+                    _currentType.InstantiatedTypeNames.Add(instantiatedName);
+
+                    var lineIndex = node.GetLocation().GetLineSpan().StartLinePosition.Line;
+                    var lineText = GetSourceLine(node.SyntaxTree, lineIndex);
+
+                    _currentType.Evidences.Add(new MemberEvidence
+                    {
+                        TargetTypeName = instantiatedName,
+                        Relationship = RelationshipType.CALLS,
+                        LineNumber = lineIndex + 1,
+                        CodeSnippet = string.IsNullOrWhiteSpace(lineText) ? node.ToString() : lineText,
+                        Reason = $"Instantiates object of type '{instantiatedName}'"
+                    });
+                }
             }
 
             base.VisitObjectCreationExpression(node);
@@ -680,14 +706,16 @@ public class CSharpSyntaxTreeAnalyzer
             base.VisitTypeOfExpression(node);
         }
 
-        private static bool IsBuiltInType(string name)
+        public static bool IsBuiltInType(string name)
         {
             return name is "string" or "int" or "bool" or "long" or "double" or "float" or "object" or "decimal"
                 or "byte" or "char" or "short" or "uint" or "ulong" or "ushort" or "sbyte" or "void" or "Task"
                 or "Action" or "Func" or "Nullable" or "ValueTask" or "Guid" or "DateTime" or "DateTimeOffset"
-                or "TimeSpan" or "CancellationToken" or "Console" or "Math" or "Convert" or "Array" or "List"
-                or "Dictionary" or "HashSet" or "IEnumerable" or "IReadOnlyList" or "ICollection" or "IList"
-                or "IDictionary" or "ISet" or "var";
+                or "TimeSpan" or "DateOnly" or "TimeOnly" or "CancellationToken" or "Console" or "Math" or "Convert"
+                or "Array" or "List" or "Dictionary" or "HashSet" or "IEnumerable" or "IReadOnlyList" or "ICollection"
+                or "IList" or "IDictionary" or "ISet" or "var" or "dynamic" or "Exception" or "StringBuilder"
+                or "Stream" or "MemoryStream" or "JsonDocument" or "JsonElement" or "Type" or "Uri" or "Boolean"
+                or "Int32" or "Int64" or "String" or "Single" or "Double" or "Decimal" or "Byte" or "Char";
         }
 
         private static string GetSourceLine(SyntaxTree tree, int zeroBasedLine)

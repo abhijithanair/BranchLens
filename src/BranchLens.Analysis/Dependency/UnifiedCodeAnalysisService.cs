@@ -364,13 +364,18 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
                     {
                         foreach (var ev in mType.Evidences)
                         {
+                            if (CSharpSyntaxTreeAnalyzer.IsBuiltInType(ev.TargetTypeName) || IsBuiltInType(ev.TargetTypeName))
+                                continue;
+
                             if (!directTargetTypes.Contains(ev.TargetTypeName) && !string.Equals(ev.TargetTypeName, ep.ControllerName, StringComparison.OrdinalIgnoreCase))
                             {
                                 var t2Target = ResolveTargetType(ev.TargetTypeName, repoPath, typeRegistry);
+                                if (!t2Target.HasValue) continue;
+
                                 tier2Steps.Add(new ApiCallStep
                                 {
                                     TargetTypeName = ev.TargetTypeName,
-                                    TargetFilePath = t2Target?.FilePath,
+                                    TargetFilePath = t2Target.Value.FilePath,
                                     MemberName = "dependency",
                                     LineNumber = ev.LineNumber,
                                     CodeSnippet = ev.CodeSnippet,
@@ -426,9 +431,13 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
                         // Check if this service/component injects other services
                         foreach (var sName in targetClass.InjectedServiceNames)
                         {
+                            if (IsBuiltInType(sName) || CSharpSyntaxTreeAnalyzer.IsBuiltInType(sName)) continue;
+
                             if (!directTargetTypes.Contains(sName) && !string.Equals(sName, ep.ControllerName, StringComparison.OrdinalIgnoreCase))
                             {
                                 var sPath = ResolveAngularClassFile(sName, tsParsed, repoPath, changedFiles);
+                                if (string.IsNullOrEmpty(sPath)) continue;
+
                                 tier2Steps.Add(new ApiCallStep
                                 {
                                     TargetTypeName = sName,

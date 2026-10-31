@@ -318,7 +318,7 @@ export interface HoveredEdgeInfo {
                 <span class="px-1.5 py-0.2 rounded text-[10px] font-bold border" [ngClass]="getHttpVerbBadgeClass(ep.httpVerb)">{{ ep.httpVerb }}</span>
                 <span class="font-medium text-[var(--text-primary)]">{{ ep.routeTemplate }}</span>
                 <span class="text-[var(--border-subtle)]">|</span>
-                <span class="text-cyan-400 font-bold">{{ ep.downstreamCalls.length }} Calls</span>
+                <span class="text-cyan-400 font-bold">{{ getValidDownstreamCalls(ep).length }} Calls</span>
               </div>
             }
 
@@ -451,7 +451,7 @@ export interface HoveredEdgeInfo {
             <span class="text-indigo-400 font-bold text-xs shrink-0">──►</span>
 
             <!-- Downstream Steps -->
-            @for (step of ep.downstreamCalls; track step.targetTypeName + step.stepOrder; let idx = $index) {
+            @for (step of getValidDownstreamCalls(ep); track step.targetTypeName + step.stepOrder; let idx = $index) {
               <button 
                 (click)="selectRouteStep(step, idx)"
                 [class.ring-2]="activeRouteStepIndex() === idx"
@@ -465,12 +465,12 @@ export interface HoveredEdgeInfo {
                 }
               </button>
 
-              @if (idx < ep.downstreamCalls.length - 1) {
+              @if (idx < getValidDownstreamCalls(ep).length - 1) {
                 <span class="text-cyan-500/60 font-bold text-xs shrink-0">──►</span>
               }
             }
 
-            @if (ep.downstreamCalls.length === 0) {
+            @if (getValidDownstreamCalls(ep).length === 0) {
               <span class="text-xs text-[var(--text-muted)] italic px-2">Direct downstream method calls extracted automatically.</span>
             }
 
@@ -950,6 +950,22 @@ export class GraphComponent implements OnInit, OnDestroy {
     }
   }
 
+  public getValidDownstreamCalls(ep?: ApiEndpointInfo | null): ApiCallStep[] {
+    if (!ep || !ep.downstreamCalls) return [];
+    const primitives = new Set([
+      'string', 'int', 'bool', 'guid', 'datetime', 'datetimeoffset', 'timespan',
+      'long', 'double', 'float', 'decimal', 'byte', 'char', 'short', 'object',
+      'void', 'task', 'valuetask', 'action', 'func', 'nullable', 'cancellationtoken',
+      'array', 'list', 'dictionary', 'hashset', 'ienumerable', 'ireadonlylist',
+      'icollection', 'ilist', 'idictionary', 'iset', 'var', 'dynamic',
+      'number', 'boolean', 'any', 'unknown', 'never', 'symbol', 'date', 'regexp'
+    ]);
+    return ep.downstreamCalls.filter(s => {
+      const name = s.targetTypeName?.toLowerCase().trim();
+      return name && !primitives.has(name);
+    });
+  }
+
   public renderRouteMap(ep: ApiEndpointInfo): void {
     if (!this.cy) return;
     this.clearHighlight();
@@ -967,8 +983,9 @@ export class GraphComponent implements OnInit, OnDestroy {
       routeNodes.merge(ctrlNode);
     }
 
-    // 2. Add and connect downstream steps
-    for (const call of ep.downstreamCalls) {
+    // 2. Add and connect downstream steps (filtered to only architectural components)
+    const validCalls = this.getValidDownstreamCalls(ep);
+    for (const call of validCalls) {
       let stepNode: any = null;
       if (call.targetFilePath) {
         stepNode = this.cy.getElementById(call.targetFilePath);
@@ -1462,13 +1479,14 @@ export class GraphComponent implements OnInit, OnDestroy {
       if (this.graphViewMode() === 'routemap') {
         const ep = this.currentEndpoint();
         if (ep) {
-          const stepIdx = ep.downstreamCalls.findIndex(s => 
+          const validSteps = this.getValidDownstreamCalls(ep);
+          const stepIdx = validSteps.findIndex(s => 
             s.targetTypeName === node.data('label') || 
             s.targetFilePath === node.id() ||
             node.data('label')?.includes(s.targetTypeName)
           );
           if (stepIdx >= 0) {
-            this.selectRouteStep(ep.downstreamCalls[stepIdx], stepIdx);
+            this.selectRouteStep(validSteps[stepIdx], stepIdx);
             return;
           }
         }
