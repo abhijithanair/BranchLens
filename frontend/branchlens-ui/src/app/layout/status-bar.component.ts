@@ -7,7 +7,7 @@ import { StateService } from '../core/services/state.service';
   standalone: true,
   imports: [CommonModule],
   template: `
-    <footer class="h-6 w-full bg-[var(--bg-canvas)] border-t border-[var(--border-subtle)] px-3 flex items-center justify-between text-[11px] text-[var(--text-muted)] select-none z-30">
+    <footer class="h-7 min-h-[28px] py-1 w-full bg-[var(--bg-canvas)] border-t border-[var(--border-subtle)] px-3 flex items-center justify-between text-[11px] text-[var(--text-muted)] select-none z-30">
       
       <!-- Left: Repository Info -->
       <div class="flex items-center space-x-3 truncate">

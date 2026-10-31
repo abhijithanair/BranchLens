@@ -87,8 +87,11 @@ export class TitlebarComponent {
   ) {}
 
   public onMouseDown(event: MouseEvent): void {
-    if (event.button === 0 && (event.target as HTMLElement).classList.contains('app-drag-region')) {
-      this.bridge.drag();
+    if (event.button === 0) {
+      const target = event.target as HTMLElement;
+      if (!target.closest('.app-no-drag')) {
+        this.bridge.drag();
+      }
     }
   }
 }

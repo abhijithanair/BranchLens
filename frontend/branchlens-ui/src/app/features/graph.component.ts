@@ -36,7 +36,11 @@ export interface HoveredEdgeInfo {
       <div class="flex-1 h-full relative flex flex-col">
         
         <!-- Graph Floating Toolbar -->
-        <div class="absolute top-3 left-3 z-20 flex flex-wrap items-center gap-2 bg-[var(--bg-surface-elevated)] border border-[var(--border-default)] p-1.5 rounded-lg shadow-xl text-xs backdrop-blur-md max-w-[calc(100%-24px)]">
+        <div 
+          (mousedown)="$event.stopPropagation()"
+          (pointerdown)="$event.stopPropagation()"
+          (click)="$event.stopPropagation()"
+          class="absolute top-3 left-3 z-20 flex flex-wrap items-center gap-2 bg-[var(--bg-surface-elevated)] border border-[var(--border-default)] p-1.5 rounded-lg shadow-xl text-xs backdrop-blur-md max-w-[calc(100%-24px)]">
           
           <!-- Layout Selector -->
           <div class="flex items-center space-x-1 border-r border-[var(--border-subtle)] pr-2">
@@ -159,13 +163,17 @@ export interface HoveredEdgeInfo {
 
         <!-- Connection Focus Header Banner (when node(s) are selected) -->
         @if (selectedNodeIds().length > 0) {
-          <div class="absolute top-3 right-3 z-20 flex flex-wrap items-center gap-2.5 bg-[var(--bg-surface-elevated)] border border-[var(--border-default)] px-3.5 py-1.5 rounded-lg shadow-2xl text-xs backdrop-blur-md">
+          <div 
+            (mousedown)="$event.stopPropagation()"
+            (pointerdown)="$event.stopPropagation()"
+            (click)="$event.stopPropagation()"
+            class="absolute top-14 left-3 z-20 flex flex-wrap items-center gap-2.5 bg-[var(--bg-surface-elevated)] border border-indigo-500/40 px-3.5 py-1.5 rounded-lg shadow-2xl text-xs backdrop-blur-md">
             
             <!-- Selection Label (Single or Multi) -->
             <div class="flex items-center space-x-1.5 font-semibold font-mono text-[11px] border-r border-[var(--border-subtle)] pr-2.5">
               <span class="w-2 h-2 rounded-full bg-indigo-500 animate-pulse"></span>
               @if (selectedNodeIds().length === 1) {
-                <span class="truncate max-w-[130px] text-[var(--text-primary)]">{{ getSelectedNodeLabel() }}</span>
+                <span class="truncate max-w-[160px] text-[var(--text-primary)]">{{ getSelectedNodeLabel() }}</span>
               } @else {
                 <span class="text-indigo-300 font-bold">{{ selectedNodeIds().length }} Boxes Selected</span>
                 <span class="text-[9px] px-1 py-0.2 rounded bg-indigo-500/20 text-indigo-300 font-sans">Ctrl+Click</span>
@@ -189,23 +197,6 @@ export interface HoveredEdgeInfo {
             </div>
 
             <span class="text-[var(--border-subtle)]">|</span>
-
-            <!-- Invert Highlight Button -->
-            <button 
-              (click)="toggleInvertHighlight()"
-              [class.bg-amber-500/25]="isHighlightInverted()"
-              [class.text-amber-300]="isHighlightInverted()"
-              [class.border-amber-500/50]="isHighlightInverted()"
-              [class.bg-[var(--bg-canvas)]]="!isHighlightInverted()"
-              [class.text-[var(--text-secondary)]]="!isHighlightInverted()"
-              [class.border-[var(--border-subtle)]]="!isHighlightInverted()"
-              class="flex items-center space-x-1 px-2 py-0.5 rounded border text-[10px] font-semibold transition-colors cursor-pointer"
-              [title]="isHighlightInverted() ? 'Reset inversion (Show original highlight)' : 'Invert highlight: hide highlighted boxes and unhide dimmed ones'">
-              <svg class="w-3.5 h-3.5 text-amber-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M7 16V4m0 0L3 8m4-4l4 4m6 4v12m0 0l4-4m-4 4l-4-4"></path>
-              </svg>
-              <span>{{ isHighlightInverted() ? 'Inverted (On)' : 'Invert' }}</span>
-            </button>
 
             <!-- Reset Selection Button -->
             <button 
@@ -328,7 +319,11 @@ export interface HoveredEdgeInfo {
         }
 
         <!-- Legend Overlay with Keyboard Hint -->
-        <div class="absolute bottom-3 left-3 z-10 flex flex-wrap items-center gap-3 bg-[var(--bg-surface-elevated)]/95 border border-[var(--border-default)] px-3 py-1.5 rounded-md text-[10px] text-[var(--text-secondary)] backdrop-blur-md shadow-lg">
+        <div 
+          (mousedown)="$event.stopPropagation()"
+          (pointerdown)="$event.stopPropagation()"
+          (click)="$event.stopPropagation()"
+          class="absolute bottom-3 left-3 z-10 flex flex-wrap items-center gap-3 bg-[var(--bg-surface-elevated)]/95 border border-[var(--border-default)] px-3 py-1.5 rounded-md text-[10px] text-[var(--text-secondary)] backdrop-blur-md shadow-lg">
           <div class="flex items-center space-x-1.5">
             <span class="w-2.5 h-2.5 rounded-sm bg-emerald-500"></span>
             <span>Added</span>
@@ -477,7 +472,6 @@ export class GraphComponent implements OnInit, OnDestroy {
 
   // Multi-Selection State
   public selectedNodeIds = signal<string[]>([]);
-  public isHighlightInverted = signal<boolean>(false);
 
   // Connection counters for currently focused node(s)
   public incomingCount = signal<number>(0);
@@ -793,33 +787,39 @@ export class GraphComponent implements OnInit, OnDestroy {
       ]
     });
 
-    // Node Selection Handler (Supports Ctrl + Click Multi-Select!)
+    // Node Selection Handler (Supports Sections & Ctrl + Click Multi-Select!)
     this.cy.on('tap', 'node', (evt: EventObject) => {
       const node = evt.target;
-      const data = node.data();
       const isCtrl = evt.originalEvent?.ctrlKey || evt.originalEvent?.metaKey || evt.originalEvent?.shiftKey;
+
+      // If a section (parent/compound node) is clicked, gather all descendant box nodes inside it
+      const targetIds: string[] = node.isParent()
+        ? node.descendants().filter((n: any) => !n.isParent()).map((n: any) => n.id())
+        : [node.id()];
+
+      if (targetIds.length === 0) return;
 
       if (isCtrl) {
         const current = this.selectedNodeIds();
-        if (current.includes(data.id)) {
-          const next = current.filter(id => id !== data.id);
-          this.selectedNodeIds.set(next);
-          if (next.length === 0) {
-            this.deselectAll();
-          } else {
-            this.highlightMultiNeighborhood(next);
-          }
+        const allPresent = targetIds.every(id => current.includes(id));
+        let next: string[];
+        if (allPresent) {
+          next = current.filter(id => !targetIds.includes(id));
         } else {
-          const next = [...current, data.id];
-          this.selectedNodeIds.set(next);
+          next = Array.from(new Set([...current, ...targetIds]));
+        }
+        this.selectedNodeIds.set(next);
+        if (next.length === 0) {
+          this.deselectAll();
+        } else {
           this.highlightMultiNeighborhood(next);
         }
       } else {
-        this.selectedNodeIds.set([data.id]);
-        const depNode = this.state.currentComparison()?.graphNodes.find(n => n.id === data.id);
+        this.selectedNodeIds.set(targetIds);
+        const depNode = this.state.currentComparison()?.graphNodes.find(n => n.id === targetIds[0]);
         this.selectedEdge.set(null);
         this.state.selectNode(depNode || null);
-        this.highlightMultiNeighborhood([data.id]);
+        this.highlightMultiNeighborhood(targetIds);
       }
     });
 
@@ -830,7 +830,9 @@ export class GraphComponent implements OnInit, OnDestroy {
     });
 
     this.cy.on('mousemove', 'edge', (evt: EventObject) => {
-      this.updateTooltipPosition(evt);
+      if (!this.isCardPinned()) {
+        this.updateTooltipPosition(evt);
+      }
     });
 
     this.cy.on('mouseout', 'edge', (evt: EventObject) => {
@@ -848,6 +850,14 @@ export class GraphComponent implements OnInit, OnDestroy {
     this.cy.on('tap', (evt: EventObject) => {
       if (evt.target === this.cy) {
         this.deselectAll();
+      }
+    });
+
+    // Mouse leaves canvas -> Clear unpinned hover
+    this.cy.on('mouseout', (evt: EventObject) => {
+      if (evt.target === this.cy && !this.isCardPinned()) {
+        this.cy?.elements().removeClass('edge-hovered connected-hover');
+        this.hoveredEdge.set(null);
       }
     });
   }
@@ -881,40 +891,14 @@ export class GraphComponent implements OnInit, OnDestroy {
     }
   }
 
-  public toggleInvertHighlight(): void {
-    if (!this.cy) return;
-    const next = !this.isHighlightInverted();
-    this.isHighlightInverted.set(next);
-
-    const allNodes = this.cy.nodes('node:not([nodeType = "Folder"])');
-    const allEdges = this.cy.edges();
-
-    allNodes.each((node: any) => {
-      if (node.hasClass('dimmed')) {
-        node.removeClass('dimmed');
-        node.addClass('highlighted');
-      } else {
-        node.addClass('dimmed');
-        node.removeClass('highlighted node-selected-focus node-outgoing-target node-incoming-source');
-      }
-    });
-
-    allEdges.each((edge: any) => {
-      if (edge.hasClass('dimmed')) {
-        edge.removeClass('dimmed');
-        edge.addClass('highlighted');
-      } else {
-        edge.addClass('dimmed');
-        edge.removeClass('highlighted edge-outgoing edge-incoming edge-internal');
-      }
-    });
-  }
-
   public getSelectedNodeLabel(): string {
-    const firstId = this.selectedNodeIds()[0];
-    if (!firstId) return '';
-    const node = this.state.currentComparison()?.graphNodes.find(n => n.id === firstId);
-    return node?.label || this.getBasename(firstId);
+    const ids = this.selectedNodeIds();
+    if (ids.length === 0) return '';
+    if (ids.length === 1) {
+      const node = this.state.currentComparison()?.graphNodes.find(n => n.id === ids[0]);
+      return node?.label || this.getBasename(ids[0]);
+    }
+    return `${ids.length} Boxes Selected`;
   }
 
   public deselectAll(): void {
@@ -923,7 +907,6 @@ export class GraphComponent implements OnInit, OnDestroy {
       this.hoverTimeout = null;
     }
     this.isCardPinned.set(false);
-    this.isHighlightInverted.set(false);
     this.selectedNodeIds.set([]);
     this.clearHighlight();
     this.state.selectNode(null);
@@ -1017,6 +1000,9 @@ export class GraphComponent implements OnInit, OnDestroy {
       this.hoverTimeout = null;
     }
 
+    // Immediately clear lingering hover state from all other edges/nodes
+    this.cy?.elements().removeClass('edge-hovered connected-hover');
+
     edge.addClass('edge-hovered');
     edge.source().addClass('connected-hover');
     edge.target().addClass('connected-hover');
@@ -1050,14 +1036,17 @@ export class GraphComponent implements OnInit, OnDestroy {
   private handleEdgeMouseOut(edge: any): void {
     if (this.isCardPinned()) return;
 
+    if (this.hoverTimeout) {
+      clearTimeout(this.hoverTimeout);
+      this.hoverTimeout = null;
+    }
+
     this.hoverTimeout = setTimeout(() => {
       if (!this.isCardPinned()) {
-        edge.removeClass('edge-hovered');
-        edge.source().removeClass('connected-hover');
-        edge.target().removeClass('connected-hover');
+        this.cy?.elements().removeClass('edge-hovered connected-hover');
         this.hoveredEdge.set(null);
       }
-    }, 400);
+    }, 150);
   }
 
   public onCardMouseEnter(): void {
@@ -1074,7 +1063,7 @@ export class GraphComponent implements OnInit, OnDestroy {
           this.hoveredEdge.set(null);
           this.cy?.elements().removeClass('edge-hovered connected-hover');
         }
-      }, 300);
+      }, 150);
     }
   }
 
@@ -1216,7 +1205,6 @@ export class GraphComponent implements OnInit, OnDestroy {
   public highlightMultiNeighborhood(nodeIds: string[]): void {
     if (!this.cy || nodeIds.length === 0) return;
     this.clearHighlight();
-    this.isHighlightInverted.set(false);
 
     // Collect all selected nodes in cytoscape
     const focusNodes = this.cy.collection();

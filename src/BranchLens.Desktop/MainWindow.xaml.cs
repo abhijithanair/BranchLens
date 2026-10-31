@@ -21,6 +21,16 @@ public partial class MainWindow : Window
         InitializeComponent();
         Loaded += MainWindow_Loaded;
         Closing += MainWindow_Closing;
+        StateChanged += MainWindow_StateChanged;
+    }
+
+    private void MainWindow_StateChanged(object? sender, EventArgs e)
+    {
+        // When maximized, WindowChrome extends beyond monitor work area by 8px.
+        // Padding inward by 8px completely prevents taskbar and bottom status bar cutoff.
+        RootGrid.Margin = WindowState == WindowState.Maximized 
+            ? new Thickness(8) 
+            : new Thickness(0);
     }
 
     private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
@@ -125,10 +135,9 @@ public partial class MainWindow : Window
                         break;
 
                     case "drag":
-                        if (Mouse.LeftButton == MouseButtonState.Pressed)
-                        {
-                            DragMove();
-                        }
+                        var helper = new WindowInteropHelper(this);
+                        ReleaseCapture();
+                        SendMessage(helper.Handle, WM_NCLBUTTONDOWN, (IntPtr)HTCAPTION, IntPtr.Zero);
                         break;
 
                     case "openFolderDialog":
@@ -236,6 +245,15 @@ public partial class MainWindow : Window
 
     [DllImport("user32.dll")]
     private static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
+
+    [DllImport("user32.dll")]
+    public static extern bool ReleaseCapture();
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr SendMessage(IntPtr hWnd, int Msg, IntPtr wParam, IntPtr lParam);
+
+    private const int WM_NCLBUTTONDOWN = 0xA1;
+    private const int HTCAPTION = 0x2;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct POINT
