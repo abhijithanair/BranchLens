@@ -218,19 +218,38 @@ interface SplitDiffRow {
                 <button 
                   (click)="copyAllQuestions()"
                   title="Copy all questions in text format: FileName - LineNo - Question"
-                  class="px-2.5 py-1 rounded bg-amber-600/20 hover:bg-amber-600/30 border border-amber-500/40 text-amber-300 text-xs font-semibold flex items-center space-x-1.5 transition-colors cursor-pointer">
+                  class="px-2.5 py-1 rounded bg-amber-600/20 hover:bg-amber-600/30 border border-amber-500/40 text-amber-300 text-xs font-semibold flex items-center space-x-1.5 transition-colors cursor-pointer shrink-0">
                   <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                     <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
                     <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
                   </svg>
                   <span>Copy Questions ({{ state.questions().length }})</span>
                 </button>
-              }
 
-              @if (copyToastMessage(); as toast) {
-                <span class="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[11px] font-semibold border border-emerald-500/30 animate-pulse">
-                  {{ toast }}
-                </span>
+                <!-- Hide / Show Questions Toggle -->
+                <button 
+                  (click)="toggleHideQuestions()"
+                  [class.bg-amber-500-15]="!hideQuestions()"
+                  [class.text-amber-300]="!hideQuestions()"
+                  [class.border-amber-500-30]="!hideQuestions()"
+                  [class.bg-[var(--bg-canvas)]]="hideQuestions()"
+                  [class.text-[var(--text-muted)]]="hideQuestions()"
+                  class="px-2.5 py-1 rounded border border-[var(--border-subtle)] text-xs font-medium flex items-center space-x-1.5 transition-colors cursor-pointer shrink-0"
+                  title="{{ hideQuestions() ? 'Show added questions in code' : 'Hide added questions in code' }}">
+                  @if (hideQuestions()) {
+                    <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path>
+                      <line x1="1" y1="1" x2="23" y2="23"></line>
+                    </svg>
+                    <span>Show Questions</span>
+                  } @else {
+                    <svg class="w-3.5 h-3.5 text-amber-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                      <circle cx="12" cy="12" r="3"></circle>
+                    </svg>
+                    <span>Hide Questions</span>
+                  }
+                </button>
               }
 
               <!-- Split / Unified Toggle -->
@@ -369,7 +388,7 @@ interface SplitDiffRow {
                           </div>
 
                           <!-- Existing Questions on this Line -->
-                          @if (lineNum && getQuestionsOnLine(file.path, lineNum); as lineQs) {
+                          @if (!hideQuestions() && lineNum && getQuestionsOnLine(file.path, lineNum); as lineQs) {
                             @for (q of lineQs; track q.id) {
                               <div class="sticky left-0 ml-14 my-1 p-2 rounded-r bg-amber-950/60 border-l-4 border-amber-500 text-xs flex items-start justify-between space-x-3 max-w-2xl shadow-sm z-10">
                                 <div class="flex-1 min-w-0">
@@ -486,7 +505,7 @@ interface SplitDiffRow {
                           </div>
 
                           <!-- Existing Questions in Split View -->
-                          @if (rowLine && getQuestionsOnLine(file.path, rowLine); as lineQs) {
+                          @if (!hideQuestions() && rowLine && getQuestionsOnLine(file.path, rowLine); as lineQs) {
                             @for (q of lineQs; track q.id) {
                               <div class="sticky left-0 ml-14 my-1 p-2 rounded-r bg-amber-950/60 border-l-4 border-amber-500 text-xs flex items-start justify-between space-x-3 max-w-2xl shadow-sm z-10">
                                 <div class="flex-1 min-w-0">
@@ -623,6 +642,18 @@ interface SplitDiffRow {
         }
       </div>
 
+      <!-- Floating Toastr Notification (Preserves button layout & shape) -->
+      @if (copyToastMessage(); as toast) {
+        <div class="fixed bottom-6 right-6 z-50 flex items-center space-x-2.5 px-4 py-2.5 rounded-lg bg-[var(--bg-surface-elevated)] border border-emerald-500/50 text-emerald-300 text-xs font-semibold shadow-2xl backdrop-blur-md">
+          <div class="w-5 h-5 rounded-full bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-emerald-400 shrink-0">
+            <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3">
+              <polyline points="20 6 9 17 4 12"></polyline>
+            </svg>
+          </div>
+          <span>{{ toast }}</span>
+        </div>
+      }
+
     </div>
   `,
   styles: [`
@@ -678,8 +709,13 @@ export class ExplorerComponent implements OnInit, OnDestroy {
 
   // Questions State
   public activeQuestionLine = signal<number | null>(null);
+  public hideQuestions = signal<boolean>(false);
   public newQuestionText = '';
   public copyToastMessage = signal<string | null>(null);
+
+  public toggleHideQuestions(): void {
+    this.hideQuestions.update(v => !v);
+  }
 
   ngOnInit(): void {
     window.addEventListener('focus', this.onWindowFocus);

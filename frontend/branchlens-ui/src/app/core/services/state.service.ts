@@ -191,25 +191,41 @@ export class StateService {
     this.isCommandPaletteOpen.update(v => !v);
   }
 
+  public normalizePath(path: string): string {
+    return (path || '').replace(/\\/g, '/').toLowerCase().trim();
+  }
+
+  private normalizeStorageKeyPart(text: string): string {
+    return (text || '').replace(/\\/g, '/').toLowerCase().trim();
+  }
+
   private getReviewStorageKey(repoPath: string, branch: string): string {
-    return `branchlens_reviewed_${encodeURIComponent(repoPath)}_${encodeURIComponent(branch)}`;
+    const p = this.normalizeStorageKeyPart(repoPath);
+    const b = this.normalizeStorageKeyPart(branch);
+    return `branchlens_reviewed_${encodeURIComponent(p)}_${encodeURIComponent(b)}`;
   }
 
   private getQuestionStorageKey(repoPath: string, branch: string): string {
-    return `branchlens_questions_${encodeURIComponent(repoPath)}_${encodeURIComponent(branch)}`;
+    const p = this.normalizeStorageKeyPart(repoPath);
+    const b = this.normalizeStorageKeyPart(branch);
+    return `branchlens_questions_${encodeURIComponent(p)}_${encodeURIComponent(b)}`;
   }
 
   private hydrateReviewsAndQuestions(comp: BranchComparison): void {
     try {
-      const revKey = this.getReviewStorageKey(comp.repositoryPath, comp.targetRef);
-      const qKey = this.getQuestionStorageKey(comp.repositoryPath, comp.targetRef);
+      const repo = this.currentRepository();
+      const repoPath = repo?.path || comp.repositoryPath || '';
+      const branch = comp.targetRef || this.targetBranch() || '';
+
+      const revKey = this.getReviewStorageKey(repoPath, branch);
+      const qKey = this.getQuestionStorageKey(repoPath, branch);
 
       const revJson = localStorage.getItem(revKey);
       const reviewedFiles: string[] = revJson ? JSON.parse(revJson) : [];
-      const reviewedSet = new Set(reviewedFiles);
+      const reviewedSet = new Set(reviewedFiles.map(p => this.normalizePath(p)));
 
       for (const f of comp.changedFiles) {
-        f.isReviewed = reviewedSet.has(f.path);
+        f.isReviewed = reviewedSet.has(this.normalizePath(f.path));
       }
 
       const qJson = localStorage.getItem(qKey);
@@ -220,23 +236,29 @@ export class StateService {
     }
   }
 
-  private persistReviews(): void {
+  public persistReviews(): void {
     const comp = this.currentComparison();
-    if (!comp) return;
+    const repo = this.currentRepository();
+    const repoPath = repo?.path || comp?.repositoryPath || '';
+    const branch = this.targetBranch() || comp?.targetRef || '';
+    if (!comp || !repoPath) return;
     try {
-      const revKey = this.getReviewStorageKey(comp.repositoryPath, comp.targetRef);
-      const reviewedFiles = comp.changedFiles.filter(f => f.isReviewed).map(f => f.path);
+      const revKey = this.getReviewStorageKey(repoPath, branch);
+      const reviewedFiles = comp.changedFiles.filter(f => f.isReviewed).map(f => this.normalizePath(f.path));
       localStorage.setItem(revKey, JSON.stringify(reviewedFiles));
     } catch (e) {
       console.warn('Failed to persist reviews:', e);
     }
   }
 
-  private persistQuestions(): void {
+  public persistQuestions(): void {
     const comp = this.currentComparison();
-    if (!comp) return;
+    const repo = this.currentRepository();
+    const repoPath = repo?.path || comp?.repositoryPath || '';
+    const branch = this.targetBranch() || comp?.targetRef || '';
+    if (!repoPath) return;
     try {
-      const qKey = this.getQuestionStorageKey(comp.repositoryPath, comp.targetRef);
+      const qKey = this.getQuestionStorageKey(repoPath, branch);
       localStorage.setItem(qKey, JSON.stringify(this.questions()));
     } catch (e) {
       console.warn('Failed to persist questions:', e);
@@ -271,11 +293,13 @@ export class StateService {
   }
 
   public getQuestionsForFile(filePath: string): LineQuestion[] {
-    return this.questions().filter(q => q.filePath === filePath);
+    const norm = this.normalizePath(filePath);
+    return this.questions().filter(q => this.normalizePath(q.filePath) === norm);
   }
 
   public hasQuestions(filePath: string): boolean {
-    return this.questions().some(q => q.filePath === filePath);
+    const norm = this.normalizePath(filePath);
+    return this.questions().some(q => this.normalizePath(q.filePath) === norm);
   }
 
   public formatAllQuestionsAsText(): string {
@@ -315,15 +339,18 @@ export class StateService {
 
       if (isDiff) {
         // Hydrate reviewed status from persisted set and preserve symbols cache
-        const revKey = this.getReviewStorageKey(comp.repositoryPath, comp.targetRef);
+        const repoPath = repo.path || comp.repositoryPath || '';
+        const branch = this.targetBranch() || comp.targetRef || '';
+        const revKey = this.getReviewStorageKey(repoPath, branch);
         const revJson = localStorage.getItem(revKey);
-        const reviewedSet = new Set<string>(revJson ? JSON.parse(revJson) : []);
-        const symbolsMap = new Map(oldFiles.map(o => [o.path, o.symbols]));
+        const reviewedFiles: string[] = revJson ? JSON.parse(revJson) : [];
+        const reviewedSet = new Set<string>(reviewedFiles.map(p => this.normalizePath(p)));
+        const symbolsMap = new Map(oldFiles.map(o => [this.normalizePath(o.path), o.symbols]));
 
         for (const f of freshFiles) {
-          f.isReviewed = reviewedSet.has(f.path);
+          f.isReviewed = reviewedSet.has(this.normalizePath(f.path));
           if (!f.symbols || f.symbols.length === 0) {
-            f.symbols = symbolsMap.get(f.path);
+            f.symbols = symbolsMap.get(this.normalizePath(f.path));
           }
         }
 
@@ -336,7 +363,8 @@ export class StateService {
         // Keep selected file aligned
         const currentSelectedPath = this.selectedFile()?.path;
         if (currentSelectedPath) {
-          const matched = freshFiles.find(f => f.path === currentSelectedPath);
+          const normCurrent = this.normalizePath(currentSelectedPath);
+          const matched = freshFiles.find(f => this.normalizePath(f.path) === normCurrent);
           if (matched) {
             this.selectedFile.set(matched);
           }
@@ -352,7 +380,8 @@ export class StateService {
   public toggleFileReviewed(filePath: string): void {
     const comp = this.currentComparison();
     if (!comp) return;
-    const file = comp.changedFiles.find(f => f.path === filePath);
+    const norm = this.normalizePath(filePath);
+    const file = comp.changedFiles.find(f => this.normalizePath(f.path) === norm);
     if (file) {
       file.isReviewed = !file.isReviewed;
       this.persistReviews();

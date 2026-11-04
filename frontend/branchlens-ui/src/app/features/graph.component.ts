@@ -796,8 +796,8 @@ export class GraphComponent implements OnInit, OnDestroy {
   // View Mode: 'dependency' (default) vs 'routemap' (API Route Map mode)
   public graphViewMode = signal<'dependency' | 'routemap'>('dependency');
 
-  private readonly reviewedBadgeSvg = `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="62" height="15" viewBox="0 0 62 15"><rect width="62" height="15" rx="3" fill="%23065f46" stroke="%2310b981" stroke-width="1"/><text x="31" y="11" font-family="sans-serif" font-size="8.5" font-weight="bold" fill="%23ecfdf5" text-anchor="middle">✓ REVIEWED</text></svg>`;
-  private readonly questionBadgeSvg = `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="62" height="15" viewBox="0 0 62 15"><rect width="62" height="15" rx="3" fill="%239a3412" stroke="%23f97316" stroke-width="1"/><text x="31" y="11" font-family="sans-serif" font-size="8.5" font-weight="bold" fill="%23fff7ed" text-anchor="middle">? QUESTION</text></svg>`;
+  private readonly reviewedBadgeSvg = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="64" height="16" viewBox="0 0 64 16"><rect width="64" height="16" rx="3" fill="#065f46" stroke="#10b981" stroke-width="1"/><text x="32" y="11.5" font-family="sans-serif" font-size="8.5" font-weight="bold" fill="#ecfdf5" text-anchor="middle">✓ REVIEWED</text></svg>');
+  private readonly questionBadgeSvg = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="64" height="16" viewBox="0 0 64 16"><rect width="64" height="16" rx="3" fill="#9a3412" stroke="#f97316" stroke-width="1.2"/><text x="32" y="11.5" font-family="sans-serif" font-size="8.5" font-weight="bold" fill="#fff7ed" text-anchor="middle">? QUESTION</text></svg>');
   private middlePanCleanups: (() => void)[] = [];
 
   // Graph Scope: 'branch' (default, only branch-modified/added files) vs 'full' (with base files)
@@ -858,12 +858,14 @@ export class GraphComponent implements OnInit, OnDestroy {
 
   public isFileReviewed(filePath?: string): boolean {
     if (!filePath) return false;
-    return this.state.currentComparison()?.changedFiles.find(f => f.path === filePath)?.isReviewed ?? false;
+    const norm = this.state.normalizePath(filePath);
+    return this.state.currentComparison()?.changedFiles.find(f => this.state.normalizePath(f.path) === norm)?.isReviewed ?? false;
   }
 
   public openFileInExplorer(filePath?: string): void {
     if (!filePath) return;
-    const file = this.state.currentComparison()?.changedFiles.find(f => f.path === filePath);
+    const norm = this.state.normalizePath(filePath);
+    const file = this.state.currentComparison()?.changedFiles.find(f => this.state.normalizePath(f.path) === norm);
     if (file) {
       this.state.selectFile(file);
     }
@@ -1195,18 +1197,20 @@ export class GraphComponent implements OnInit, OnDestroy {
         {
           selector: 'node',
           style: {
-            'label': 'data(label)',
+            'label': 'data(displayLabel)',
             'color': '#f8fafc',
             'font-size': '11px',
             'font-weight': 600,
             'font-family': 'Inter, system-ui, sans-serif',
             'text-valign': 'center',
             'text-halign': 'center',
+            'text-wrap': 'wrap',
+            'text-max-width': '220px',
             'background-color': '#151926',
             'border-width': 2.0,
             'border-color': '#3b476b',
             'width': 'label',
-            'height': 36,
+            'height': 38,
             'padding': '12px',
             'shape': 'roundrectangle'
           }
@@ -1215,6 +1219,7 @@ export class GraphComponent implements OnInit, OnDestroy {
         {
           selector: 'node[nodeType = "Folder"]',
           style: {
+            'label': 'data(label)',
             'background-color': '#0d111d',
             'background-opacity': 0.85,
             'border-width': 2.0,
@@ -1280,33 +1285,36 @@ export class GraphComponent implements OnInit, OnDestroy {
             'color': '#faf5ff'
           }
         },
-        // Reviewed Node (Green Reviewed badge in top right corner of box)
+        // Reviewed Node (Green Reviewed badge in top right corner & border)
         {
-          selector: 'node[reviewStatus = "reviewed"]',
+          selector: 'node[reviewStatus = "reviewed"], node[changeStatus][reviewStatus = "reviewed"], node[nodeType = "File"][reviewStatus = "reviewed"]',
           style: {
+            'border-color': '#10b981',
+            'border-width': 2.5,
             'background-image': this.reviewedBadgeSvg,
             'background-position-x': '96%',
             'background-position-y': '5px',
-            'background-width': '62px',
-            'background-height': '15px',
+            'background-width': '64px',
+            'background-height': '16px',
             'background-fit': 'none',
             'background-clip': 'none',
-            'height': 42
+            'height': 48
           }
         },
-        // Question Node (Amber Question badge in top right corner of box, takes precedence)
+        // Question Node (Amber Question badge in top right corner & border, takes precedence)
         {
-          selector: 'node[reviewStatus = "question"]',
+          selector: 'node[reviewStatus = "question"], node[changeStatus][reviewStatus = "question"], node[nodeType = "File"][reviewStatus = "question"]',
           style: {
+            'border-color': '#f97316',
+            'border-width': 3.0,
             'background-image': this.questionBadgeSvg,
             'background-position-x': '96%',
             'background-position-y': '5px',
-            'background-width': '62px',
-            'background-height': '15px',
+            'background-width': '64px',
+            'background-height': '16px',
             'background-fit': 'none',
             'background-clip': 'none',
-            'border-color': '#f97316',
-            'height': 42
+            'height': 48
           }
         },
         // Node Selected Focus (The clicked class box - prominently highlighted)
@@ -1887,6 +1895,7 @@ export class GraphComponent implements OnInit, OnDestroy {
         data: {
           id: folder.id,
           label: folder.label,
+          displayLabel: folder.label,
           parent: folder.parentId && neededFolderIds.has(folder.parentId) ? folder.parentId : undefined,
           changeStatus: 'Unchanged',
           nodeType: 'Folder'
@@ -1897,16 +1906,21 @@ export class GraphComponent implements OnInit, OnDestroy {
     // Add file nodes
     for (const file of fileNodes) {
       const fileTarget = file.filePath || file.id;
-      const matchingFile = comp.changedFiles.find(cf => cf.path === fileTarget);
-      const hasQ = this.state.hasQuestions(fileTarget);
+      const normTarget = this.state.normalizePath(fileTarget);
+      const matchingFile = comp.changedFiles.find(cf => this.state.normalizePath(cf.path) === normTarget);
+      const hasQ = this.state.hasQuestions(normTarget);
       const isRev = matchingFile?.isReviewed ?? false;
       const reviewStatus = hasQ ? 'question' : (isRev ? 'reviewed' : 'none');
+      const displayLabel = hasQ 
+        ? `[? QUESTION]\n${file.label}` 
+        : (isRev ? `[✓ REVIEWED]\n${file.label}` : file.label);
 
       elements.push({
         group: 'nodes',
         data: {
           id: file.id,
           label: file.label,
+          displayLabel,
           filePath: file.filePath,
           parent: file.parentId && neededFolderIds.has(file.parentId) ? file.parentId : undefined,
           changeStatus: file.changeStatus,
