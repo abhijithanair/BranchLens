@@ -325,7 +325,9 @@ public class GitService : IGitService
 
         // Check if uncommitted changes exist and targetRef is current branch
         var currentBranch = await GetCurrentBranchAsync(repoPath, ct);
-        if (string.Equals(currentBranch, targetRef, StringComparison.OrdinalIgnoreCase))
+        var isCurrent = string.Equals(currentBranch, targetRef, StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(targetRef, "HEAD", StringComparison.OrdinalIgnoreCase);
+        if (isCurrent)
         {
             var uncommittedStatus = await _gitRunner.RunAsync(repoPath, "status --porcelain=v1", ct);
             var uncommittedFiles = GitDiffParser.ParsePorcelainStatus(uncommittedStatus.StandardOutput);
@@ -333,8 +335,9 @@ public class GitService : IGitService
             if (uncommittedFiles.Count > 0)
             {
                 // Diff comparisonBase directly against the working tree to get the exact net additions and deletions
-                var wtNumStat = await _gitRunner.RunAsync(repoPath, $"diff --numstat \"{comparisonBase}\"", ct);
-                var wtDiffUnified = await _gitRunner.RunAsync(repoPath, $"diff -U0 \"{comparisonBase}\"", ct);
+                var baseArg = !string.IsNullOrWhiteSpace(comparisonBase) ? $"\"{comparisonBase}\"" : "HEAD";
+                var wtNumStat = await _gitRunner.RunAsync(repoPath, $"diff --numstat {baseArg}", ct);
+                var wtDiffUnified = await _gitRunner.RunAsync(repoPath, $"diff -U0 {baseArg}", ct);
                 var wtNumStats = GitDiffParser.ParseNumStat(wtNumStat.StandardOutput);
                 var wtDiffs = GitDiffParser.ParseUnifiedDiffByFile(wtDiffUnified.StandardOutput);
 

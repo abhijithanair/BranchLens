@@ -359,12 +359,14 @@ export class StateService {
       const isDiff = freshFiles.length !== oldFiles.length ||
         freshFiles.some(f => {
           const o = oldMap.get(this.normalizePath(f.path));
-          return !o || 
-                 o.status !== f.status || 
-                 o.linesAdded !== f.linesAdded || 
-                 o.linesDeleted !== f.linesDeleted || 
-                 o.isUncommitted !== f.isUncommitted ||
-                 o.diffPatch !== f.diffPatch;
+          if (!o) return true;
+          if (o.status !== f.status) return true;
+          if (o.isUncommitted !== f.isUncommitted) return true;
+          if (o.linesAdded !== f.linesAdded) return true;
+          if (o.linesDeleted !== f.linesDeleted) return true;
+          const oPatch = o.diffPatch || '';
+          const fPatch = f.diffPatch || '';
+          return oPatch !== fPatch;
         });
 
       if (isDiff) {

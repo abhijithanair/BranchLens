@@ -688,6 +688,8 @@ export class ExplorerComponent implements OnInit, OnDestroy {
   // Fast Memory Cache
   private diffCache = new Map<string, string>();
   private activeRequestId = 0;
+  private currentLoadedFilePath: string | null = null;
+  private currentRawDiff: string | null = null;
 
   // Quick Sync Timer & Focus Listener (GitHub Desktop style auto-refresh)
   private quickSyncTimer: any = null;
@@ -933,10 +935,16 @@ export class ExplorerComponent implements OnInit, OnDestroy {
     if (!repo || !comp) return;
 
     const cacheKey = `${repo.path}:${file.path}:${comp.baseRef}:${comp.targetRef}:${file.isUncommitted}`;
+    const isFileSwitch = this.currentLoadedFilePath !== file.path;
 
     // Live uncommitted files or forceFresh must NEVER use stale cache
     if (!forceFresh && !file.isUncommitted && this.diffCache.has(cacheKey)) {
-      this.parseDiff(this.diffCache.get(cacheKey)!);
+      this.currentLoadedFilePath = file.path;
+      const cached = this.diffCache.get(cacheKey)!;
+      if (this.currentRawDiff !== cached || isFileSwitch) {
+        this.currentRawDiff = cached;
+        this.parseDiff(cached);
+      }
       this.isLoadingDiff.set(false);
       this.cdr.markForCheck();
       this.scrollToTargetLine();
@@ -944,7 +952,11 @@ export class ExplorerComponent implements OnInit, OnDestroy {
     }
 
     const currentReq = ++this.activeRequestId;
-    this.isLoadingDiff.set(true);
+
+    // ONLY show full-screen loading spinner when switching to a different file or on first render
+    if (isFileSwitch || this.diffLines().length === 0) {
+      this.isLoadingDiff.set(true);
+    }
 
     try {
       const res = await this.api.getFileDiff(
@@ -956,18 +968,28 @@ export class ExplorerComponent implements OnInit, OnDestroy {
       );
 
       if (currentReq === this.activeRequestId) {
+        this.currentLoadedFilePath = file.path;
+
         if (!file.isUncommitted) {
           this.diffCache.set(cacheKey, res.diff);
         } else {
           this.diffCache.delete(cacheKey);
         }
-        this.parseDiff(res.diff);
-        this.scrollToTargetLine();
+
+        // Silent background update: only re-parse if the diff content actually changed!
+        if (this.currentRawDiff !== res.diff || isFileSwitch) {
+          this.currentRawDiff = res.diff;
+          this.parseDiff(res.diff);
+          this.scrollToTargetLine();
+        }
       }
     } catch {
       if (currentReq === this.activeRequestId) {
-        this.diffLines.set([]);
-        this.splitRows.set([]);
+        if (isFileSwitch) {
+          this.diffLines.set([]);
+          this.splitRows.set([]);
+          this.currentRawDiff = null;
+        }
       }
     } finally {
       if (currentReq === this.activeRequestId) {
