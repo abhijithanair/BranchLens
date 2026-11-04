@@ -10,6 +10,8 @@ public class BranchComparison
     public string BaseRef { get; set; } = string.Empty;
     public string TargetRef { get; set; } = string.Empty;
     public string? MergeBaseSha { get; set; }
+    public bool IsMergedBranch { get; set; }
+    public string? ForkPointRef { get; set; }
     public int AheadCount { get; set; }
     public int BehindCount { get; set; }
     public int TotalLinesAdded { get; set; }

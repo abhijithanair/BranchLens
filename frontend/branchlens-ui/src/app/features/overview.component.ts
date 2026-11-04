@@ -115,52 +115,6 @@ import { StateService } from '../core/services/state.service';
 
           </div>
 
-          <!-- Test Coverage Banner Card -->
-          @if (comp.coverageReport; as cov) {
-            <div 
-              (click)="state.setWorkspace('coverage')"
-              class="p-4 rounded-xl bg-gradient-to-r from-[var(--bg-surface)] to-[var(--bg-surface-elevated)] border border-[var(--border-subtle)] hover:border-emerald-500/40 transition-all cursor-pointer group flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              
-              <div class="flex items-center space-x-3">
-                <div class="w-10 h-10 rounded-lg bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400 shrink-0">
-                  <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
-                    <polyline points="9 12 11 14 15 10"></polyline>
-                  </svg>
-                </div>
-                <div>
-                  <div class="text-xs font-semibold text-[var(--text-primary)] flex items-center space-x-2">
-                    <span>Test Coverage Analysis</span>
-                    <span class="px-1.5 py-0.2 rounded text-[10px] font-mono font-bold"
-                      [class.bg-emerald-500/20]="cov.overallCoveragePercentage >= 70"
-                      [class.text-emerald-400]="cov.overallCoveragePercentage >= 70"
-                      [class.bg-rose-500/20]="cov.overallCoveragePercentage < 40"
-                      [class.text-rose-400]="cov.overallCoveragePercentage < 40">
-                      {{ cov.overallCoveragePercentage }}% Covered
-                    </span>
-                  </div>
-                  <div class="text-[11px] text-[var(--text-muted)] mt-0.5">
-                    {{ cov.totalCoveredLines }} covered lines • {{ cov.totalUncoveredLines }} uncovered lines in this branch
-                  </div>
-                </div>
-              </div>
-
-              <div class="flex items-center space-x-3">
-                <div class="w-32 bg-[var(--bg-canvas)] rounded-full h-2 overflow-hidden border border-[var(--border-subtle)] flex">
-                  <div class="bg-emerald-500 h-full" [style.width.%]="cov.overallCoveragePercentage"></div>
-                  <div class="bg-rose-500/70 h-full" [style.width.%]="100 - cov.overallCoveragePercentage"></div>
-                </div>
-                <span class="text-xs text-indigo-400 font-medium group-hover:translate-x-0.5 transition-transform flex items-center space-x-1">
-                  <span>View Details</span>
-                  <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <polyline points="9 18 15 12 9 6"></polyline>
-                  </svg>
-                </span>
-              </div>
-
-            </div>
-          }
-
           <!-- Commit Timeline -->
           @if (comp.commits.length > 0) {
             <div class="rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-5">

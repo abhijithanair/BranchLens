@@ -112,9 +112,18 @@ public class RepositoryService : IRepositoryService
         var (ahead, behind) = (0, 0);
         var commits = new List<CommitInfo>();
 
+        var isMergedBranch = false;
+        string? forkPointRef = null;
+
         if (mode == ComparisonMode.BranchMergeBase)
         {
-            mergeBase = await _gitService.GetMergeBaseAsync(normalizedPath, baseRef, targetRef, ct);
+            var (resolvedBase, isMerged) = await _gitService.ResolveComparisonBaseAsync(normalizedPath, baseRef, targetRef, ct);
+            mergeBase = resolvedBase;
+            isMergedBranch = isMerged;
+            if (isMerged && !string.IsNullOrWhiteSpace(resolvedBase))
+            {
+                forkPointRef = resolvedBase.Length > 8 ? resolvedBase.Substring(0, 8) : resolvedBase;
+            }
             (ahead, behind) = await _gitService.GetAheadBehindAsync(normalizedPath, baseRef, targetRef, ct);
             commits = (await _gitService.GetCommitsAsync(normalizedPath, mergeBase ?? baseRef, targetRef, 50, ct)).ToList();
         }
@@ -368,6 +377,8 @@ public class RepositoryService : IRepositoryService
             BaseRef = baseRef,
             TargetRef = targetRef,
             MergeBaseSha = mergeBase,
+            IsMergedBranch = isMergedBranch,
+            ForkPointRef = forkPointRef,
             AheadCount = ahead,
             BehindCount = behind,
             TotalLinesAdded = totalAdded,

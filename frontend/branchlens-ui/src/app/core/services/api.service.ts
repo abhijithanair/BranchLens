@@ -1,7 +1,7 @@
 import { Injectable } from '@angular/core';
 import { HttpClient, HttpHeaders } from '@angular/common/http';
 import { Observable, firstValueFrom } from 'rxjs';
-import { Branch, BranchComparison, ComparisonMode, Repository } from '../models/models';
+import { Branch, BranchComparison, ChangedFile, ComparisonMode, Repository } from '../models/models';
 
 @Injectable({
   providedIn: 'root'
@@ -89,6 +89,28 @@ export class ApiService {
           mode
         },
         { headers: this.getHeaders() }
+      )
+    );
+  }
+
+  public getQuickFiles(
+    repoPath: string,
+    baseRef: string,
+    targetRef: string,
+    mode: ComparisonMode = 'BranchMergeBase'
+  ): Promise<ChangedFile[]> {
+    return firstValueFrom(
+      this.http.get<ChangedFile[]>(
+        `${this.baseUrl}/api/comparison/quick-files`,
+        {
+          headers: this.getHeaders(),
+          params: {
+            repoPath,
+            baseRef,
+            targetRef,
+            mode
+          }
+        }
       )
     );
   }

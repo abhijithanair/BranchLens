@@ -11,7 +11,6 @@ import { GraphComponent } from './features/graph.component';
 import { GroupsComponent } from './features/groups.component';
 import { ReviewComponent } from './features/review.component';
 import { SettingsComponent } from './features/settings.component';
-import { CoverageComponent } from './features/coverage.component';
 import { CommandPaletteComponent } from './shared/command-palette.component';
 import { StateService } from './core/services/state.service';
 
@@ -31,7 +30,6 @@ import { StateService } from './core/services/state.service';
     GroupsComponent,
     ReviewComponent,
     SettingsComponent,
-    CoverageComponent,
     CommandPaletteComponent
   ],
   templateUrl: './app.html',

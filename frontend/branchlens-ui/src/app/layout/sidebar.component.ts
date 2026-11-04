@@ -116,40 +116,7 @@ import { StateService, WorkspaceTab } from '../core/services/state.service';
           }
         </button>
 
-        <!-- 4. Test Coverage -->
-        <button 
-          (click)="state.setWorkspace('coverage')"
-          [title]="!isExpanded() ? 'Test Coverage' : ''"
-          [class.bg-indigo-600]="state.activeWorkspace() === 'coverage'"
-          [class.text-white]="state.activeWorkspace() === 'coverage'"
-          [class.text-[var(--text-secondary)]]="state.activeWorkspace() !== 'coverage'"
-          [class.hover:bg-[var(--bg-surface-hover)]]="state.activeWorkspace() !== 'coverage'"
-          [class.hover:text-[var(--text-primary)]]="state.activeWorkspace() !== 'coverage'"
-          class="w-full h-9 rounded-lg flex items-center px-2.5 justify-between transition-colors text-xs font-medium group">
-          <div class="flex items-center space-x-3 truncate">
-            <svg class="w-4 h-4 shrink-0 text-emerald-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
-              <polyline points="9 12 11 14 15 10"></polyline>
-            </svg>
-            @if (isExpanded()) {
-              <span class="truncate">Test Coverage</span>
-            }
-          </div>
-          @if (state.coverageReport(); as rep) {
-            <span 
-              [class.bg-emerald-500/20]="rep.overallCoveragePercentage >= 70"
-              [class.text-emerald-400]="rep.overallCoveragePercentage >= 70"
-              [class.bg-amber-500/20]="rep.overallCoveragePercentage < 70 && rep.overallCoveragePercentage >= 40"
-              [class.text-amber-400]="rep.overallCoveragePercentage < 70 && rep.overallCoveragePercentage >= 40"
-              [class.bg-rose-500/20]="rep.overallCoveragePercentage < 40"
-              [class.text-rose-400]="rep.overallCoveragePercentage < 40"
-              class="px-1.5 py-0.2 rounded-full text-[10px] font-mono shrink-0 ml-1 font-semibold">
-              {{ rep.overallCoveragePercentage }}%
-            </span>
-          }
-        </button>
-
-        <!-- 5. Change Groups -->
+        <!-- 4. Change Groups -->
         <button 
           (click)="state.setWorkspace('groups')"
           [title]="!isExpanded() ? 'Change Groups' : ''"
@@ -169,9 +136,7 @@ import { StateService, WorkspaceTab } from '../core/services/state.service';
           }
         </button>
 
-
-
-        <!-- 6. Review History -->
+        <!-- 5. Review History -->
         <button 
           (click)="state.setWorkspace('review')"
           [title]="!isExpanded() ? 'Review History' : ''"
@@ -180,13 +145,20 @@ import { StateService, WorkspaceTab } from '../core/services/state.service';
           [class.text-[var(--text-secondary)]]="state.activeWorkspace() !== 'review'"
           [class.hover:bg-[var(--bg-surface-hover)]]="state.activeWorkspace() !== 'review'"
           [class.hover:text-[var(--text-primary)]]="state.activeWorkspace() !== 'review'"
-          class="w-full h-9 rounded-lg flex items-center px-2.5 space-x-3 transition-colors text-xs font-medium group">
-          <svg class="w-4 h-4 shrink-0 text-emerald-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M9 11l3 3L22 4"></path>
-            <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>
-          </svg>
-          @if (isExpanded()) {
-            <span class="truncate">Review History</span>
+          class="w-full h-9 rounded-lg flex items-center px-2.5 justify-between transition-colors text-xs font-medium group">
+          <div class="flex items-center space-x-3 truncate">
+            <svg class="w-4 h-4 shrink-0 text-emerald-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M9 11l3 3L22 4"></path>
+              <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>
+            </svg>
+            @if (isExpanded()) {
+              <span class="truncate">Review History</span>
+            }
+          </div>
+          @if (state.questions().length > 0) {
+            <span class="px-1.5 py-0.2 rounded-full text-[10px] font-mono shrink-0 ml-1 font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30">
+              ? {{ state.questions().length }}
+            </span>
           }
         </button>
 

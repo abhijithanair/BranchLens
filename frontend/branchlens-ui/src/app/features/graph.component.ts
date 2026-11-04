@@ -138,45 +138,6 @@ export interface HoveredEdgeInfo {
               </button>
             </div>
 
-            <!-- Interaction Mode Toggle (Pan Canvas vs Move Boxes) -->
-            <div class="flex items-center bg-[var(--bg-canvas)] rounded-md p-0.5 border border-[var(--border-subtle)] border-r border-[var(--border-subtle)] pr-0.5">
-              <button 
-                (click)="setInteractionMode('pan')"
-                [class.bg-[var(--bg-surface-hover)]]="graphInteractionMode() === 'pan'"
-                [class.text-[var(--text-primary)]]="graphInteractionMode() === 'pan'"
-                [class.font-semibold]="graphInteractionMode() === 'pan'"
-                [class.text-[var(--text-muted)]]="graphInteractionMode() !== 'pan'"
-                class="flex items-center space-x-1 px-2 py-1 rounded text-[11px] transition-colors cursor-pointer"
-                title="Pan Canvas Mode: Dragging anywhere moves the whole canvas">
-                <svg class="w-3.5 h-3.5 text-indigo-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <path d="M18 11V6a2 2 0 0 0-2-2v0a2 2 0 0 0-2 2v0"></path>
-                  <path d="M14 10V4a2 2 0 0 0-2-2v0a2 2 0 0 0-2 2v6"></path>
-                  <path d="M10 10.5V6a2 2 0 0 0-2-2v0a2 2 0 0 0-2 2v8"></path>
-                  <path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"></path>
-                </svg>
-                <span>Pan Canvas</span>
-              </button>
-
-              <button 
-                (click)="setInteractionMode('move')"
-                [class.bg-indigo-600]="graphInteractionMode() === 'move'"
-                [class.text-white]="graphInteractionMode() === 'move'"
-                [class.font-semibold]="graphInteractionMode() === 'move'"
-                [class.text-[var(--text-muted)]]="graphInteractionMode() !== 'move'"
-                class="flex items-center space-x-1 px-2 py-1 rounded text-[11px] transition-colors cursor-pointer"
-                title="Move Boxes Mode: Drag individual sections and boxes to reposition">
-                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <polyline points="5 9 2 12 5 15"></polyline>
-                  <polyline points="9 5 12 2 15 5"></polyline>
-                  <polyline points="15 19 12 22 9 19"></polyline>
-                  <polyline points="19 9 22 12 19 15"></polyline>
-                  <line x1="2" y1="12" x2="22" y2="12"></line>
-                  <line x1="12" y1="2" x2="12" y2="22"></line>
-                </svg>
-                <span>Move Boxes</span>
-              </button>
-            </div>
-
             <!-- Relations Filter Dropdown (All on by default, can turn off individually) -->
             <div class="relative border-r border-[var(--border-subtle)] pr-2">
               <button 
@@ -722,6 +683,34 @@ export interface HoveredEdgeInfo {
               <h3 class="font-bold text-sm text-[var(--text-primary)] mt-1.5 break-all font-mono">{{ node.label }}</h3>
               @if (node.filePath) {
                 <p class="text-xs text-[var(--text-secondary)] mt-0.5 break-all font-mono">{{ node.filePath }}</p>
+                @if (state.getQuestionsForFile(node.filePath); as nodeQs) {
+                  @if (nodeQs.length > 0) {
+                    <div class="mt-2 p-2 rounded bg-amber-950/40 border border-amber-500/40 text-xs space-y-1">
+                      <div class="flex items-center justify-between">
+                        <span class="font-bold text-amber-400 flex items-center space-x-1">
+                          <span>? {{ nodeQs.length }} Question{{ nodeQs.length > 1 ? 's' : '' }}</span>
+                        </span>
+                        <button 
+                          (click)="openFileInExplorer(node.filePath)"
+                          class="text-[10px] text-amber-300 hover:text-white underline cursor-pointer">
+                          View in Explorer
+                        </button>
+                      </div>
+                      @for (q of nodeQs; track q.id) {
+                        <div class="text-[10px] font-mono text-amber-200/90 truncate">
+                          Line {{ q.lineNumber }}: {{ q.question }}
+                        </div>
+                      }
+                    </div>
+                  } @else if (isFileReviewed(node.filePath)) {
+                    <div class="mt-2 px-2 py-1 rounded bg-emerald-950/40 border border-emerald-500/40 text-[11px] text-emerald-300 flex items-center space-x-1.5 font-medium">
+                      <svg class="w-3 h-3 text-emerald-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                        <polyline points="20 6 9 17 4 12"></polyline>
+                      </svg>
+                      <span>Marked as Reviewed</span>
+                    </div>
+                  }
+                }
               }
             </div>
 
@@ -807,8 +796,9 @@ export class GraphComponent implements OnInit, OnDestroy {
   // View Mode: 'dependency' (default) vs 'routemap' (API Route Map mode)
   public graphViewMode = signal<'dependency' | 'routemap'>('dependency');
 
-  // Interaction Mode: 'pan' (moves entire canvas) vs 'move' (moves individual boxes)
-  public graphInteractionMode = signal<'pan' | 'move'>('pan');
+  private readonly reviewedBadgeSvg = `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="62" height="15" viewBox="0 0 62 15"><rect width="62" height="15" rx="3" fill="%23065f46" stroke="%2310b981" stroke-width="1"/><text x="31" y="11" font-family="sans-serif" font-size="8.5" font-weight="bold" fill="%23ecfdf5" text-anchor="middle">✓ REVIEWED</text></svg>`;
+  private readonly questionBadgeSvg = `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="62" height="15" viewBox="0 0 62 15"><rect width="62" height="15" rx="3" fill="%239a3412" stroke="%23f97316" stroke-width="1"/><text x="31" y="11" font-family="sans-serif" font-size="8.5" font-weight="bold" fill="%23fff7ed" text-anchor="middle">? QUESTION</text></svg>`;
+  private middlePanCleanups: (() => void)[] = [];
 
   // Graph Scope: 'branch' (default, only branch-modified/added files) vs 'full' (with base files)
   public graphScope = signal<'branch' | 'full'>('branch');
@@ -866,10 +856,25 @@ export class GraphComponent implements OnInit, OnDestroy {
     return this.availableEndpoints().find(e => e.id === id) || null;
   });
 
+  public isFileReviewed(filePath?: string): boolean {
+    if (!filePath) return false;
+    return this.state.currentComparison()?.changedFiles.find(f => f.path === filePath)?.isReviewed ?? false;
+  }
+
+  public openFileInExplorer(filePath?: string): void {
+    if (!filePath) return;
+    const file = this.state.currentComparison()?.changedFiles.find(f => f.path === filePath);
+    if (file) {
+      this.state.selectFile(file);
+    }
+    this.state.setWorkspace('explorer');
+  }
+
   constructor(public state: StateService) {
-    // Re-render graph whenever currentComparison updates
+    // Re-render graph whenever currentComparison or questions update
     effect(() => {
       const comp = this.state.currentComparison();
+      const qs = this.state.questions();
       if (comp && this.cy) {
         untracked(() => {
           if (this.graphViewMode() === 'routemap') {
@@ -901,6 +906,10 @@ export class GraphComponent implements OnInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    for (const cleanup of this.middlePanCleanups) {
+      cleanup();
+    }
+    this.middlePanCleanups = [];
     this.cy?.destroy();
   }
 
@@ -1269,6 +1278,35 @@ export class GraphComponent implements OnInit, OnDestroy {
             'border-width': 2.5,
             'background-color': '#240c3d',
             'color': '#faf5ff'
+          }
+        },
+        // Reviewed Node (Green Reviewed badge in top right corner of box)
+        {
+          selector: 'node[reviewStatus = "reviewed"]',
+          style: {
+            'background-image': this.reviewedBadgeSvg,
+            'background-position-x': '96%',
+            'background-position-y': '5px',
+            'background-width': '62px',
+            'background-height': '15px',
+            'background-fit': 'none',
+            'background-clip': 'none',
+            'height': 42
+          }
+        },
+        // Question Node (Amber Question badge in top right corner of box, takes precedence)
+        {
+          selector: 'node[reviewStatus = "question"]',
+          style: {
+            'background-image': this.questionBadgeSvg,
+            'background-position-x': '96%',
+            'background-position-y': '5px',
+            'background-width': '62px',
+            'background-height': '15px',
+            'background-fit': 'none',
+            'background-clip': 'none',
+            'border-color': '#f97316',
+            'height': 42
           }
         },
         // Node Selected Focus (The clicked class box - prominently highlighted)
@@ -1693,19 +1731,60 @@ export class GraphComponent implements OnInit, OnDestroy {
         this.hoveredEdge.set(null);
       }
     });
-  }
 
-  public setInteractionMode(mode: 'pan' | 'move'): void {
-    this.graphInteractionMode.set(mode);
-    if (!this.cy) return;
+    // Middle-click canvas panning (allows moving viewport without clicking boxes)
+    const container = this.cyContainer.nativeElement;
+    let isMiddlePanning = false;
+    let lastX = 0;
+    let lastY = 0;
 
-    if (mode === 'pan') {
-      this.cy.autoungrabify(true);
-      this.cy.userPanningEnabled(true);
-    } else {
-      this.cy.autoungrabify(false);
-      this.cy.userPanningEnabled(true);
-    }
+    const onMouseDown = (e: MouseEvent) => {
+      if (e.button === 1) { // 1 = middle mouse button
+        e.preventDefault();
+        e.stopPropagation();
+        isMiddlePanning = true;
+        lastX = e.clientX;
+        lastY = e.clientY;
+        container.style.cursor = 'grabbing';
+      }
+    };
+
+    const onMouseMove = (e: MouseEvent) => {
+      if (isMiddlePanning && this.cy) {
+        e.preventDefault();
+        const dx = e.clientX - lastX;
+        const dy = e.clientY - lastY;
+        lastX = e.clientX;
+        lastY = e.clientY;
+        this.cy.panBy({ x: dx, y: dy });
+      }
+    };
+
+    const onMouseUp = (e: MouseEvent) => {
+      if (e.button === 1 || isMiddlePanning) {
+        isMiddlePanning = false;
+        container.style.cursor = 'default';
+      }
+    };
+
+    const onAuxClick = (e: MouseEvent) => {
+      if (e.button === 1) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+
+    container.addEventListener('mousedown', onMouseDown);
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mouseup', onMouseUp);
+    container.addEventListener('auxclick', onAuxClick);
+
+    this.middlePanCleanups.push(() => {
+      container.removeEventListener('mousedown', onMouseDown);
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', onMouseUp);
+      container.removeEventListener('auxclick', onAuxClick);
+    });
   }
 
   public getSelectedNodeLabel(): string {
@@ -1817,6 +1896,12 @@ export class GraphComponent implements OnInit, OnDestroy {
 
     // Add file nodes
     for (const file of fileNodes) {
+      const fileTarget = file.filePath || file.id;
+      const matchingFile = comp.changedFiles.find(cf => cf.path === fileTarget);
+      const hasQ = this.state.hasQuestions(fileTarget);
+      const isRev = matchingFile?.isReviewed ?? false;
+      const reviewStatus = hasQ ? 'question' : (isRev ? 'reviewed' : 'none');
+
       elements.push({
         group: 'nodes',
         data: {
@@ -1826,7 +1911,8 @@ export class GraphComponent implements OnInit, OnDestroy {
           parent: file.parentId && neededFolderIds.has(file.parentId) ? file.parentId : undefined,
           changeStatus: file.changeStatus,
           nodeType: file.nodeType,
-          isTest: file.isTest ? 'true' : 'false'
+          isTest: file.isTest ? 'true' : 'false',
+          reviewStatus
         }
       });
     }
@@ -1871,9 +1957,6 @@ export class GraphComponent implements OnInit, OnDestroy {
 
     // Apply relation visibility filters
     this.applyRelationFilters();
-
-    // Apply interaction mode (pan vs move)
-    this.setInteractionMode(this.graphInteractionMode());
 
     this.applyLayout();
   }

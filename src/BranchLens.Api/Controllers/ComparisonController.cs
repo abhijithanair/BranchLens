@@ -1,5 +1,6 @@
 using BranchLens.Application.DTOs;
 using BranchLens.Domain.Entities;
+using BranchLens.Domain.Enums;
 using BranchLens.Domain.Interfaces;
 using Microsoft.AspNetCore.Mvc;
 
@@ -37,6 +38,32 @@ public class ComparisonController : ControllerBase
         {
             _logger.LogError(ex, "Error comparing branches for {Repo}", request.RepositoryPath);
             return StatusCode(500, new { error = $"Comparison failed: {ex.Message}" });
+        }
+    }
+
+    [HttpGet("quick-files")]
+    public async Task<ActionResult<IReadOnlyList<ChangedFile>>> GetQuickFiles(
+        [FromQuery] string repoPath,
+        [FromQuery] string baseRef,
+        [FromQuery] string targetRef,
+        [FromQuery] ComparisonMode mode,
+        CancellationToken ct)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(repoPath) || !await _gitService.IsGitRepositoryAsync(repoPath, ct))
+            {
+                return BadRequest(new { error = "Invalid Git repository path." });
+            }
+
+            var normalizedPath = Path.GetFullPath(repoPath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            var files = await _gitService.CompareBranchesAsync(normalizedPath, baseRef, targetRef, mode, ct);
+            return Ok(files);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error getting quick files for {Repo}", repoPath);
+            return StatusCode(500, new { error = ex.Message });
         }
     }
 

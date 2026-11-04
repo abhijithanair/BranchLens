@@ -10,6 +10,7 @@ public interface IGitService
     Task<IReadOnlyList<Branch>> GetBranchesAsync(string repoPath, CancellationToken ct = default);
     Task<(bool IsClean, int UncommittedCount)> GetWorkingTreeStatusAsync(string repoPath, CancellationToken ct = default);
     Task<string?> GetMergeBaseAsync(string repoPath, string baseRef, string targetRef, CancellationToken ct = default);
+    Task<(string ForkPoint, bool IsMerged)> ResolveComparisonBaseAsync(string repoPath, string baseRef, string targetRef, CancellationToken ct = default);
     Task<(int Ahead, int Behind)> GetAheadBehindAsync(string repoPath, string baseRef, string targetRef, CancellationToken ct = default);
     Task<IReadOnlyList<CommitInfo>> GetCommitsAsync(string repoPath, string fromRef, string toRef, int maxCount = 50, CancellationToken ct = default);
     Task<IReadOnlyList<ChangedFile>> CompareBranchesAsync(string repoPath, string baseRef, string targetRef, ComparisonMode mode, CancellationToken ct = default);

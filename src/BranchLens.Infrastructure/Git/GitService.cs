@@ -111,6 +111,84 @@ public class GitService : IGitService
             : null;
     }
 
+    public async Task<(string ForkPoint, bool IsMerged)> ResolveComparisonBaseAsync(string repoPath, string baseRef, string targetRef, CancellationToken ct = default)
+    {
+        var mergeBase = await GetMergeBaseAsync(repoPath, baseRef, targetRef, ct);
+        if (string.IsNullOrWhiteSpace(mergeBase))
+        {
+            return (baseRef, false);
+        }
+
+        // Check target commit SHA and base commit SHA
+        var targetShaResult = await _gitRunner.RunAsync(repoPath, $"rev-parse \"{targetRef}\"", ct);
+        var targetSha = targetShaResult.Success ? targetShaResult.StandardOutput.Trim() : null;
+
+        var baseShaResult = await _gitRunner.RunAsync(repoPath, $"rev-parse \"{baseRef}\"", ct);
+        var baseSha = baseShaResult.Success ? baseShaResult.StandardOutput.Trim() : null;
+
+        // If targetRef is merged into baseRef (mergeBase == targetSha, and targetRef is distinct from baseRef):
+        if (!string.IsNullOrWhiteSpace(targetSha) && !string.IsNullOrWhiteSpace(baseSha) && 
+            targetSha != baseSha && string.Equals(mergeBase, targetSha, StringComparison.OrdinalIgnoreCase))
+        {
+            // targetRef is already merged into baseRef!
+            // 1. Try finding the merge commit on baseRef where targetRef was merged:
+            var mergeCommitResult = await _gitRunner.RunAsync(repoPath, $"log \"{baseRef}\" --ancestry-path \"{targetRef}..{baseRef}\" --merges --reverse --format=\"%H %P\" -n 1", ct);
+            if (mergeCommitResult.Success && !string.IsNullOrWhiteSpace(mergeCommitResult.StandardOutput))
+            {
+                var parts = mergeCommitResult.StandardOutput.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length >= 2)
+                {
+                    // parts[1] is parent 1 (the base branch right before merge)
+                    var parentBase = parts[1];
+                    var forkPoint = await GetMergeBaseAsync(repoPath, parentBase, targetRef, ct);
+                    if (!string.IsNullOrWhiteSpace(forkPoint))
+                    {
+                        return (forkPoint, true);
+                    }
+                }
+            }
+
+            // 2. Try git merge-base --fork-point
+            var forkPointResult = await _gitRunner.RunAsync(repoPath, $"merge-base --fork-point \"{baseRef}\" \"{targetRef}\"", ct);
+            if (forkPointResult.Success && !string.IsNullOrWhiteSpace(forkPointResult.StandardOutput))
+            {
+                var fp = forkPointResult.StandardOutput.Trim();
+                if (!string.Equals(fp, targetSha, StringComparison.OrdinalIgnoreCase))
+                {
+                    return (fp, true);
+                }
+            }
+
+            // 3. Fallback: find the first parent of targetRef commits that was on baseRef
+            var revListResult = await _gitRunner.RunAsync(repoPath, $"rev-list \"{targetRef}\" --parents -n 25", ct);
+            if (revListResult.Success && !string.IsNullOrWhiteSpace(revListResult.StandardOutput))
+            {
+                var lines = revListResult.StandardOutput.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+                foreach (var line in lines.Reverse())
+                {
+                    var commitParents = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                    if (commitParents.Length >= 2)
+                    {
+                        var parentSha = commitParents[1];
+                        if (!string.Equals(parentSha, targetSha, StringComparison.OrdinalIgnoreCase))
+                        {
+                            return (parentSha, true);
+                        }
+                    }
+                }
+            }
+
+            // 4. Fallback to targetRef~1
+            var fallbackParent = await _gitRunner.RunAsync(repoPath, $"rev-parse \"{targetRef}~1\"", ct);
+            if (fallbackParent.Success && !string.IsNullOrWhiteSpace(fallbackParent.StandardOutput))
+            {
+                return (fallbackParent.StandardOutput.Trim(), true);
+            }
+        }
+
+        return (mergeBase, false);
+    }
+
     public async Task<(int Ahead, int Behind)> GetAheadBehindAsync(string repoPath, string baseRef, string targetRef, CancellationToken ct = default)
     {
         var result = await _gitRunner.RunAsync(repoPath, $"rev-list --left-right --count \"{baseRef}...{targetRef}\"", ct);
@@ -213,8 +291,8 @@ public class GitService : IGitService
         string diffSpec;
         if (mode == ComparisonMode.BranchMergeBase)
         {
-            var mergeBase = await GetMergeBaseAsync(repoPath, baseRef, targetRef, ct);
-            diffSpec = mergeBase != null ? $"\"{mergeBase}\" \"{targetRef}\"" : $"\"{baseRef}...{targetRef}\"";
+            var (resolvedBase, isMerged) = await ResolveComparisonBaseAsync(repoPath, baseRef, targetRef, ct);
+            diffSpec = $"\"{resolvedBase}\" \"{targetRef}\"";
         }
         else
         {
@@ -339,10 +417,11 @@ public class GitService : IGitService
         var bRef = string.IsNullOrWhiteSpace(baseRef) ? "HEAD~1" : baseRef;
         var tRef = string.IsNullOrWhiteSpace(targetRef) ? "HEAD" : targetRef;
 
-        var result = await _gitRunner.RunAsync(repoPath, $"diff -U3 \"{bRef}...{tRef}\" -- \"{normalizedPath}\"", ct);
+        var (resolvedBase, isMerged) = await ResolveComparisonBaseAsync(repoPath, bRef, tRef, ct);
+        var result = await _gitRunner.RunAsync(repoPath, $"diff -U3 \"{resolvedBase}..{tRef}\" -- \"{normalizedPath}\"", ct);
         if (string.IsNullOrWhiteSpace(result.StandardOutput))
         {
-            var fallback = await _gitRunner.RunAsync(repoPath, $"diff -U3 \"{bRef}..{tRef}\" -- \"{normalizedPath}\"", ct);
+            var fallback = await _gitRunner.RunAsync(repoPath, $"diff -U3 \"{bRef}...{tRef}\" -- \"{normalizedPath}\"", ct);
             return fallback.StandardOutput;
         }
         return result.StandardOutput;

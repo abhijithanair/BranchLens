@@ -42,6 +42,14 @@ export interface SourceEvidence {
   reason?: string;
 }
 
+export interface LineQuestion {
+  id: string;
+  filePath: string;
+  lineNumber: number;
+  question: string;
+  createdAt: string;
+}
+
 export interface CodeSymbol {
   id: string;
   name: string;
@@ -136,6 +144,8 @@ export interface BranchComparison {
   baseRef: string;
   targetRef: string;
   mergeBaseSha?: string;
+  isMergedBranch?: boolean;
+  forkPointRef?: string;
   aheadCount: number;
   behindCount: number;
   totalLinesAdded: number;
