@@ -25,6 +25,7 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
         IReadOnlyList<ChangedFile> changedFiles,
         string baseRef,
         string targetRef,
+        bool includeFullContext = false,
         CancellationToken ct = default)
     {
         var edges = new List<DependencyEdge>();
@@ -116,7 +117,7 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
                 // A) Implements / Inherits
                 foreach (var baseType in type.BaseAndInterfaceTypes)
                 {
-                    var target = ResolveTargetType(baseType, repoPath, typeRegistry);
+                    var target = ResolveTargetType(baseType, repoPath, typeRegistry, includeFullContext);
                     if (target.HasValue && !string.Equals(target.Value.FilePath, filePath, StringComparison.OrdinalIgnoreCase))
                     {
                         var rel = baseType.StartsWith('I') && baseType.Length > 1 && char.IsUpper(baseType[1])
@@ -142,7 +143,7 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
                 // B) DI Constructor Dependencies, Generic References & Instantiations
                 foreach (var ev in type.Evidences)
                 {
-                    var target = ResolveTargetType(ev.TargetTypeName, repoPath, typeRegistry);
+                    var target = ResolveTargetType(ev.TargetTypeName, repoPath, typeRegistry, includeFullContext);
                     if (target.HasValue && !string.Equals(target.Value.FilePath, filePath, StringComparison.OrdinalIgnoreCase))
                     {
                         AddEdge(edges, new DependencyEdge
@@ -162,7 +163,7 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
                 // C) General Referenced Types
                 foreach (var refType in type.ReferencedTypeNames)
                 {
-                    var target = ResolveTargetType(refType, repoPath, typeRegistry);
+                    var target = ResolveTargetType(refType, repoPath, typeRegistry, includeFullContext);
                     if (target.HasValue && !string.Equals(target.Value.FilePath, filePath, StringComparison.OrdinalIgnoreCase))
                     {
                         var evidence = type.Evidences.FirstOrDefault(e => string.Equals(e.TargetTypeName, refType, StringComparison.OrdinalIgnoreCase));
@@ -192,7 +193,7 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
             // A) ES Module Imports (with relative and path alias support)
             foreach (var imp in parsed.Imports)
             {
-                var targetPath = ResolveTargetTsOrCompanionFile(currentDir, imp.RawModuleSpecifier, repoPath, changedFiles);
+                var targetPath = ResolveTargetTsOrCompanionFile(currentDir, imp.RawModuleSpecifier, repoPath, changedFiles, includeFullContext);
                 if (!string.IsNullOrEmpty(targetPath) && !string.Equals(targetPath, filePath, StringComparison.OrdinalIgnoreCase))
                 {
                     AddEdge(edges, new DependencyEdge
@@ -217,7 +218,7 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
                     // Template companion
                     if (!string.IsNullOrEmpty(aClass.ComponentMetadata.TemplateUrl))
                     {
-                        var tPath = ResolveTargetTsOrCompanionFile(currentDir, aClass.ComponentMetadata.TemplateUrl, repoPath, changedFiles);
+                        var tPath = ResolveTargetTsOrCompanionFile(currentDir, aClass.ComponentMetadata.TemplateUrl, repoPath, changedFiles, includeFullContext);
                         if (!string.IsNullOrEmpty(tPath) && !string.Equals(tPath, filePath, StringComparison.OrdinalIgnoreCase))
                         {
                             AddEdge(edges, new DependencyEdge
@@ -240,7 +241,7 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
 
                     foreach (var sUrl in allStyles)
                     {
-                        var sPath = ResolveTargetTsOrCompanionFile(currentDir, sUrl, repoPath, changedFiles);
+                        var sPath = ResolveTargetTsOrCompanionFile(currentDir, sUrl, repoPath, changedFiles, includeFullContext);
                         if (!string.IsNullOrEmpty(sPath) && !string.Equals(sPath, filePath, StringComparison.OrdinalIgnoreCase))
                         {
                             AddEdge(edges, new DependencyEdge
@@ -260,7 +261,7 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
                     // Standalone child component imports
                     foreach (var childComp in aClass.ComponentMetadata.ImportedComponentNames)
                     {
-                        var childPath = ResolveAngularClassFile(childComp, tsParsed, repoPath, changedFiles);
+                        var childPath = ResolveAngularClassFile(childComp, tsParsed, repoPath, changedFiles, includeFullContext);
                         if (!string.IsNullOrEmpty(childPath) && !string.Equals(childPath, filePath, StringComparison.OrdinalIgnoreCase))
                         {
                             AddEdge(edges, new DependencyEdge
@@ -281,7 +282,7 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
                 // C) Angular Injected Services (inject(...) and constructor DI)
                 foreach (var serviceName in aClass.InjectedServiceNames)
                 {
-                    var servicePath = ResolveAngularClassFile(serviceName, tsParsed, repoPath, changedFiles);
+                    var servicePath = ResolveAngularClassFile(serviceName, tsParsed, repoPath, changedFiles, includeFullContext);
                     if (!string.IsNullOrEmpty(servicePath) && !string.Equals(servicePath, filePath, StringComparison.OrdinalIgnoreCase))
                     {
                         AddEdge(edges, new DependencyEdge
@@ -304,7 +305,7 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
             {
                 if (!string.IsNullOrEmpty(route.ComponentName))
                 {
-                    var compPath = ResolveAngularClassFile(route.ComponentName, tsParsed, repoPath, changedFiles);
+                    var compPath = ResolveAngularClassFile(route.ComponentName, tsParsed, repoPath, changedFiles, includeFullContext);
                     if (!string.IsNullOrEmpty(compPath) && !string.Equals(compPath, filePath, StringComparison.OrdinalIgnoreCase))
                     {
                         AddEdge(edges, new DependencyEdge
@@ -334,7 +335,7 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
                 // Resolve direct step file paths
                 foreach (var step in ep.DownstreamCalls)
                 {
-                    var target = ResolveTargetType(step.TargetTypeName, repoPath, typeRegistry);
+                    var target = ResolveTargetType(step.TargetTypeName, repoPath, typeRegistry, includeFullContext);
                     if (target.HasValue)
                     {
                         step.TargetFilePath = target.Value.FilePath;
@@ -369,7 +370,7 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
 
                             if (!directTargetTypes.Contains(ev.TargetTypeName) && !string.Equals(ev.TargetTypeName, ep.ControllerName, StringComparison.OrdinalIgnoreCase))
                             {
-                                var t2Target = ResolveTargetType(ev.TargetTypeName, repoPath, typeRegistry);
+                                var t2Target = ResolveTargetType(ev.TargetTypeName, repoPath, typeRegistry, includeFullContext);
                                 if (!t2Target.HasValue) continue;
 
                                 tier2Steps.Add(new ApiCallStep
@@ -409,7 +410,7 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
                 // Resolve direct step file paths
                 foreach (var step in ep.DownstreamCalls)
                 {
-                    var targetPath = ResolveAngularClassFile(step.TargetTypeName, tsParsed, repoPath, changedFiles);
+                    var targetPath = ResolveAngularClassFile(step.TargetTypeName, tsParsed, repoPath, changedFiles, includeFullContext);
                     if (!string.IsNullOrEmpty(targetPath))
                     {
                         step.TargetFilePath = targetPath;
@@ -435,7 +436,7 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
 
                             if (!directTargetTypes.Contains(sName) && !string.Equals(sName, ep.ControllerName, StringComparison.OrdinalIgnoreCase))
                             {
-                                var sPath = ResolveAngularClassFile(sName, tsParsed, repoPath, changedFiles);
+                                var sPath = ResolveAngularClassFile(sName, tsParsed, repoPath, changedFiles, includeFullContext);
                                 if (string.IsNullOrEmpty(sPath)) continue;
 
                                 tier2Steps.Add(new ApiCallStep
@@ -499,14 +500,15 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
     private static (string FilePath, ParsedTypeInfo TypeInfo)? ResolveTargetType(
         string typeName,
         string repoPath,
-        Dictionary<string, (string FilePath, ParsedTypeInfo TypeInfo)> typeRegistry)
+        Dictionary<string, (string FilePath, ParsedTypeInfo TypeInfo)> typeRegistry,
+        bool includeFullContext)
     {
         if (typeRegistry.TryGetValue(typeName, out var target))
         {
             return target;
         }
 
-        if (Directory.Exists(repoPath))
+        if (includeFullContext && Directory.Exists(repoPath))
         {
             try
             {
@@ -583,7 +585,8 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
         string currentDir,
         string specifier,
         string repoPath,
-        IReadOnlyList<ChangedFile> changedFiles)
+        IReadOnlyList<ChangedFile> changedFiles,
+        bool includeFullContext)
     {
         if (string.IsNullOrWhiteSpace(specifier)) return null;
 
@@ -639,7 +642,7 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
 
             if (match != null) return match.Path;
 
-            if (Directory.Exists(repoPath))
+            if (includeFullContext && Directory.Exists(repoPath))
             {
                 try
                 {
@@ -665,7 +668,8 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
         string className,
         Dictionary<string, TypeScriptParsedFile> tsParsed,
         string repoPath,
-        IReadOnlyList<ChangedFile> changedFiles)
+        IReadOnlyList<ChangedFile> changedFiles,
+        bool includeFullContext)
     {
         if (string.IsNullOrWhiteSpace(className) || IsBuiltInType(className)) return null;
 
@@ -688,8 +692,8 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
 
         if (matchedFile != null) return matchedFile.Path;
 
-        // 3. Search disk for matching typescript file
-        if (Directory.Exists(repoPath))
+        // 3. Search disk for matching typescript file ONLY when full context is requested
+        if (includeFullContext && Directory.Exists(repoPath))
         {
             try
             {

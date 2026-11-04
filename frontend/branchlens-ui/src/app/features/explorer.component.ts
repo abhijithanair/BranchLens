@@ -160,9 +160,9 @@ interface SplitDiffRow {
         @if (state.selectedFile(); as file) {
           
           <!-- File Details Toolbar -->
-          <div class="h-12 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 flex items-center justify-between shrink-0">
-            <div class="flex items-center space-x-3 truncate">
-              <span class="font-mono text-xs font-semibold text-[var(--text-primary)] truncate">
+          <div class="h-12 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 flex items-center justify-between shrink-0 gap-3">
+            <div class="flex items-center space-x-3 truncate min-w-0 max-w-[45%]">
+              <span class="font-mono text-xs font-semibold text-[var(--text-primary)] truncate" [title]="file.path">
                 {{ file.path }}
               </span>
               <span class="px-2 py-0.5 rounded text-[10px] font-medium"
@@ -211,22 +211,10 @@ interface SplitDiffRow {
             </div>
 
             <!-- View Modes & Actions -->
-            <div class="flex items-center space-x-2">
+            <div class="flex items-center space-x-2 shrink-0">
               
-              <!-- Copy Questions for AI -->
+              <!-- Hide / Show Questions Toggle (Only visible if questions exist) -->
               @if (state.questions().length > 0) {
-                <button 
-                  (click)="copyAllQuestions()"
-                  title="Copy all questions in text format: FileName - LineNo - Question"
-                  class="px-2.5 py-1 rounded bg-amber-600/20 hover:bg-amber-600/30 border border-amber-500/40 text-amber-300 text-xs font-semibold flex items-center space-x-1.5 transition-colors cursor-pointer shrink-0">
-                  <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
-                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
-                  </svg>
-                  <span>Copy Questions ({{ state.questions().length }})</span>
-                </button>
-
-                <!-- Hide / Show Questions Toggle -->
                 <button 
                   (click)="toggleHideQuestions()"
                   [class.bg-amber-500-15]="!hideQuestions()"
@@ -719,9 +707,11 @@ export class ExplorerComponent implements OnInit, OnDestroy {
 
   ngOnInit(): void {
     window.addEventListener('focus', this.onWindowFocus);
+    // Instant initial check when opening explorer
+    this.state.quickSyncChangedFiles();
     this.quickSyncTimer = setInterval(() => {
       this.state.quickSyncChangedFiles();
-    }, 2500);
+    }, 2000);
   }
 
   ngOnDestroy(): void {
@@ -898,8 +888,9 @@ export class ExplorerComponent implements OnInit, OnDestroy {
     effect(() => {
       const selected = this.state.selectedFile();
       const targetLine = this.state.targetDiffLineNumber();
+      const rev = this.state.diffRevision(); // Track live revision changes from quick sync
       if (selected) {
-        this.loadDiff(selected);
+        this.loadDiff(selected, rev > 0);
       }
       if (targetLine) {
         this.scrollToTargetLine();
@@ -936,13 +927,15 @@ export class ExplorerComponent implements OnInit, OnDestroy {
     this.state.selectFile(file);
   }
 
-  public async loadDiff(file: ChangedFile): Promise<void> {
+  public async loadDiff(file: ChangedFile, forceFresh: boolean = false): Promise<void> {
     const repo = this.state.currentRepository();
     const comp = this.state.currentComparison();
     if (!repo || !comp) return;
 
     const cacheKey = `${repo.path}:${file.path}:${comp.baseRef}:${comp.targetRef}:${file.isUncommitted}`;
-    if (this.diffCache.has(cacheKey)) {
+
+    // Live uncommitted files or forceFresh must NEVER use stale cache
+    if (!forceFresh && !file.isUncommitted && this.diffCache.has(cacheKey)) {
       this.parseDiff(this.diffCache.get(cacheKey)!);
       this.isLoadingDiff.set(false);
       this.cdr.markForCheck();
@@ -963,7 +956,11 @@ export class ExplorerComponent implements OnInit, OnDestroy {
       );
 
       if (currentReq === this.activeRequestId) {
-        this.diffCache.set(cacheKey, res.diff);
+        if (!file.isUncommitted) {
+          this.diffCache.set(cacheKey, res.diff);
+        } else {
+          this.diffCache.delete(cacheKey);
+        }
         this.parseDiff(res.diff);
         this.scrollToTargetLine();
       }
@@ -992,6 +989,8 @@ export class ExplorerComponent implements OnInit, OnDestroy {
     const rawLines = rawDiff.split('\n');
     let oldLine = 1;
     let newLine = 1;
+    let addedCount = 0;
+    let deletedCount = 0;
 
     for (const raw of rawLines) {
       if (raw.startsWith('@@')) {
@@ -1021,6 +1020,7 @@ export class ExplorerComponent implements OnInit, OnDestroy {
       }
 
       if (raw.startsWith('+')) {
+        addedCount++;
         const text = raw.substring(1);
         lines.push({
           type: 'add',
@@ -1031,6 +1031,7 @@ export class ExplorerComponent implements OnInit, OnDestroy {
           right: { lineNum: newLine - 1, content: text, type: 'add' }
         });
       } else if (raw.startsWith('-')) {
+        deletedCount++;
         const text = raw.substring(1);
         lines.push({
           type: 'delete',
@@ -1057,6 +1058,16 @@ export class ExplorerComponent implements OnInit, OnDestroy {
 
     this.diffLines.set(lines);
     this.splitRows.set(rows);
+
+    // Keep active file line counts 100% synchronized with the parsed diff lines
+    const activeFile = this.state.selectedFile();
+    if (activeFile) {
+      if (activeFile.linesAdded !== addedCount || activeFile.linesDeleted !== deletedCount) {
+        activeFile.linesAdded = addedCount;
+        activeFile.linesDeleted = deletedCount;
+        this.cdr.markForCheck();
+      }
+    }
   }
 
   public getFileName(path: string): string {

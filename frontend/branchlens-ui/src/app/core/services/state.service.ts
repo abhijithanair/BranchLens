@@ -23,9 +23,11 @@ export class StateService {
   public targetBranch = signal<string>('HEAD');
   public isLoading = signal<boolean>(false);
   public isComparing = signal<boolean>(false);
+  public isFullContextLoading = signal<boolean>(false);
   public errorMessage = signal<string | null>(null);
   public isCommandPaletteOpen = signal<boolean>(false);
   public questions = signal<LineQuestion[]>([]);
+  public diffRevision = signal<number>(0);
 
   // Computed metrics
   public totalFilesCount = computed(() => this.currentComparison()?.totalFilesChanged ?? 0);
@@ -123,6 +125,30 @@ export class StateService {
       this.errorMessage.set(this.extractErrorMessage(err));
     } finally {
       this.isComparing.set(false);
+    }
+  }
+
+  public async loadFullContext(): Promise<void> {
+    const comp = this.currentComparison();
+    const repo = this.currentRepository();
+    if (!comp || !repo || comp.hasFullContext || this.isFullContextLoading()) return;
+
+    this.isFullContextLoading.set(true);
+    try {
+      const fullComparison = await this.api.compare(
+        repo.path,
+        this.baseBranch(),
+        this.targetBranch(),
+        this.comparisonMode(),
+        true
+      );
+      this.hydrateReviewsAndQuestions(fullComparison);
+      fullComparison.hasFullContext = true;
+      this.currentComparison.set(fullComparison);
+    } catch (err: any) {
+      console.warn('Failed to load full context graph:', err);
+    } finally {
+      this.isFullContextLoading.set(false);
     }
   }
 
@@ -329,12 +355,16 @@ export class StateService {
       );
 
       const oldFiles = comp.changedFiles;
+      const oldMap = new Map(oldFiles.map(o => [this.normalizePath(o.path), o]));
       const isDiff = freshFiles.length !== oldFiles.length ||
-        freshFiles.some((f, idx) => {
-          const o = oldFiles[idx];
-          return !o || o.path !== f.path || o.status !== f.status || 
-                 o.linesAdded !== f.linesAdded || o.linesDeleted !== f.linesDeleted ||
-                 o.isUncommitted !== f.isUncommitted;
+        freshFiles.some(f => {
+          const o = oldMap.get(this.normalizePath(f.path));
+          return !o || 
+                 o.status !== f.status || 
+                 o.linesAdded !== f.linesAdded || 
+                 o.linesDeleted !== f.linesDeleted || 
+                 o.isUncommitted !== f.isUncommitted ||
+                 o.diffPatch !== f.diffPatch;
         });
 
       if (isDiff) {
@@ -371,6 +401,7 @@ export class StateService {
         }
 
         this.currentComparison.set({ ...comp });
+        this.diffRevision.update(v => v + 1);
       }
     } catch {
       // Background quick sync silent

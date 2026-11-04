@@ -77,7 +77,8 @@ export class ApiService {
     repositoryPath: string,
     baseRef: string,
     targetRef: string,
-    mode: ComparisonMode = 'BranchMergeBase'
+    mode: ComparisonMode = 'BranchMergeBase',
+    includeFullContext: boolean = false
   ): Promise<BranchComparison> {
     return firstValueFrom(
       this.http.post<BranchComparison>(
@@ -86,7 +87,8 @@ export class ApiService {
           repositoryPath,
           baseRef,
           targetRef,
-          mode
+          mode,
+          includeFullContext
         },
         { headers: this.getHeaders() }
       )

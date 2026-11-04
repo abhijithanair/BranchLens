@@ -289,14 +289,17 @@ public class GitService : IGitService
 
         // Branch or Commit Range comparison
         string diffSpec;
+        string comparisonBase;
         if (mode == ComparisonMode.BranchMergeBase)
         {
             var (resolvedBase, isMerged) = await ResolveComparisonBaseAsync(repoPath, baseRef, targetRef, ct);
             diffSpec = $"\"{resolvedBase}\" \"{targetRef}\"";
+            comparisonBase = resolvedBase;
         }
         else
         {
             diffSpec = $"\"{baseRef}..{targetRef}\"";
+            comparisonBase = baseRef;
         }
 
         var numStat = await _gitRunner.RunAsync(repoPath, $"diff --numstat {diffSpec}", ct);
@@ -325,58 +328,56 @@ public class GitService : IGitService
         if (string.Equals(currentBranch, targetRef, StringComparison.OrdinalIgnoreCase))
         {
             var uncommittedStatus = await _gitRunner.RunAsync(repoPath, "status --porcelain=v1", ct);
-            var uncommittedNumStat = await _gitRunner.RunAsync(repoPath, "diff --numstat", ct);
-            var uncommittedDiff = await _gitRunner.RunAsync(repoPath, "diff -U0", ct);
-            var uncommittedMap = GitDiffParser.ParseNumStat(uncommittedNumStat.StandardOutput);
             var uncommittedFiles = GitDiffParser.ParsePorcelainStatus(uncommittedStatus.StandardOutput);
-            var uncommittedDiffs = GitDiffParser.ParseUnifiedDiffByFile(uncommittedDiff.StandardOutput);
 
-            foreach (var uncommitted in uncommittedFiles)
+            if (uncommittedFiles.Count > 0)
             {
-                if (uncommittedMap.TryGetValue(uncommitted.Path, out var uncommittedStats))
+                // Diff comparisonBase directly against the working tree to get the exact net additions and deletions
+                var wtNumStat = await _gitRunner.RunAsync(repoPath, $"diff --numstat \"{comparisonBase}\"", ct);
+                var wtDiffUnified = await _gitRunner.RunAsync(repoPath, $"diff -U0 \"{comparisonBase}\"", ct);
+                var wtNumStats = GitDiffParser.ParseNumStat(wtNumStat.StandardOutput);
+                var wtDiffs = GitDiffParser.ParseUnifiedDiffByFile(wtDiffUnified.StandardOutput);
+
+                foreach (var uncommitted in uncommittedFiles)
                 {
-                    uncommitted.LinesAdded = uncommittedStats.Added;
-                    uncommitted.LinesDeleted = uncommittedStats.Deleted;
-                }
-                else if (uncommitted.Status == FileChangeType.Added)
-                {
-                    var fullPath = Path.Combine(repoPath, uncommitted.Path);
-                    if (File.Exists(fullPath))
+                    var existing = parsedFiles.FirstOrDefault(f => f.Path.Equals(uncommitted.Path, StringComparison.OrdinalIgnoreCase));
+                    var fileToUpdate = existing ?? uncommitted;
+
+                    fileToUpdate.IsUncommitted = true;
+
+                    if (wtNumStats.TryGetValue(fileToUpdate.Path, out var stats))
                     {
-                        try
+                        fileToUpdate.LinesAdded = stats.Added;
+                        fileToUpdate.LinesDeleted = stats.Deleted;
+                    }
+                    else if (fileToUpdate.Status == FileChangeType.Added)
+                    {
+                        var fullPath = Path.Combine(repoPath, fileToUpdate.Path);
+                        if (File.Exists(fullPath))
                         {
-                            uncommitted.LinesAdded = File.ReadAllLines(fullPath).Length;
-                            uncommitted.LinesDeleted = 0;
+                            try
+                            {
+                                fileToUpdate.LinesAdded = File.ReadAllLines(fullPath).Length;
+                                fileToUpdate.LinesDeleted = 0;
+                            }
+                            catch { }
                         }
-                        catch { }
                     }
-                }
 
-                if (uncommittedDiffs.TryGetValue(uncommitted.Path, out var diffInfo))
-                {
-                    uncommitted.DiffPatch = diffInfo.Patch;
-                    uncommitted.ChangedLineNumbers = diffInfo.ChangedLines;
-                }
-                else if (uncommitted.Status == FileChangeType.Added && uncommitted.LinesAdded > 0)
-                {
-                    uncommitted.ChangedLineNumbers = Enumerable.Range(1, uncommitted.LinesAdded).ToList();
-                }
-
-                // If already in list as committed, update or merge
-                var existing = parsedFiles.FirstOrDefault(f => f.Path.Equals(uncommitted.Path, StringComparison.OrdinalIgnoreCase));
-                if (existing != null)
-                {
-                    existing.IsUncommitted = true;
-                    existing.LinesAdded += uncommitted.LinesAdded;
-                    existing.LinesDeleted += uncommitted.LinesDeleted;
-                    if (uncommitted.ChangedLineNumbers.Count > 0)
+                    if (wtDiffs.TryGetValue(fileToUpdate.Path, out var diffInfo))
                     {
-                        existing.ChangedLineNumbers = existing.ChangedLineNumbers.Union(uncommitted.ChangedLineNumbers).Distinct().ToList();
+                        fileToUpdate.DiffPatch = diffInfo.Patch;
+                        fileToUpdate.ChangedLineNumbers = diffInfo.ChangedLines;
                     }
-                }
-                else
-                {
-                    parsedFiles.Add(uncommitted);
+                    else if (fileToUpdate.Status == FileChangeType.Added && fileToUpdate.LinesAdded > 0)
+                    {
+                        fileToUpdate.ChangedLineNumbers = Enumerable.Range(1, fileToUpdate.LinesAdded).ToList();
+                    }
+
+                    if (existing == null)
+                    {
+                        parsedFiles.Add(uncommitted);
+                    }
                 }
             }
         }

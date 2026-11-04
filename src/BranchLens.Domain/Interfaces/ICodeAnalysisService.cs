@@ -16,5 +16,6 @@ public interface ICodeAnalysisService
         IReadOnlyList<ChangedFile> changedFiles,
         string baseRef,
         string targetRef,
+        bool includeFullContext = false,
         CancellationToken ct = default);
 }

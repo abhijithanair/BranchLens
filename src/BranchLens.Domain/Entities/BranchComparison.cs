@@ -12,6 +12,7 @@ public class BranchComparison
     public string? MergeBaseSha { get; set; }
     public bool IsMergedBranch { get; set; }
     public string? ForkPointRef { get; set; }
+    public bool HasFullContext { get; set; }
     public int AheadCount { get; set; }
     public int BehindCount { get; set; }
     public int TotalLinesAdded { get; set; }

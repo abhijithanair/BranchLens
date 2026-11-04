@@ -102,7 +102,7 @@ public class RepositoryService : IRepositoryService
         return list;
     }
 
-    public async Task<BranchComparison> CompareAsync(string repoPath, string baseRef, string targetRef, ComparisonMode mode, CancellationToken ct = default)
+    public async Task<BranchComparison> CompareAsync(string repoPath, string baseRef, string targetRef, ComparisonMode mode, bool includeFullContext = false, CancellationToken ct = default)
     {
         var normalizedPath = Path.GetFullPath(repoPath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
 
@@ -240,7 +240,7 @@ public class RepositoryService : IRepositoryService
         {
             try
             {
-                var analysis = await _codeAnalysisService.AnalyzeFilesAsync(normalizedPath, changedFiles, baseRef, targetRef, ct);
+                var analysis = await _codeAnalysisService.AnalyzeFilesAsync(normalizedPath, changedFiles, baseRef, targetRef, includeFullContext, ct);
                 if (analysis.Endpoints != null && analysis.Endpoints.Count > 0)
                 {
                     endpoints.AddRange(analysis.Endpoints);
@@ -253,8 +253,8 @@ public class RepositoryService : IRepositoryService
                         edges.Add(edge);
                     }
 
-                    // If target file was an unchanged file in the repo, add it to nodes so the line renders
-                    if (nodes.All(n => n.Id != edge.TargetId))
+                    // If target file was an unchanged file in the repo, only add it to nodes if full context was requested
+                    if (includeFullContext && nodes.All(n => n.Id != edge.TargetId))
                     {
                         var targetDir = Path.GetDirectoryName(edge.TargetId)?.Replace('\\', '/');
                         EnsureFolderHierarchy(nodes, targetDir);
@@ -270,24 +270,27 @@ public class RepositoryService : IRepositoryService
                     }
                 }
 
-                // Ensure all endpoint downstream target files and their folders exist in nodes
-                foreach (var ep in endpoints)
+                // Ensure all endpoint downstream target files and their folders exist in nodes (when includeFullContext is true)
+                if (includeFullContext)
                 {
-                    foreach (var step in ep.DownstreamCalls)
+                    foreach (var ep in endpoints)
                     {
-                        if (!string.IsNullOrEmpty(step.TargetFilePath) && nodes.All(n => n.Id != step.TargetFilePath))
+                        foreach (var step in ep.DownstreamCalls)
                         {
-                            var targetDir = Path.GetDirectoryName(step.TargetFilePath)?.Replace('\\', '/');
-                            EnsureFolderHierarchy(nodes, targetDir);
-                            nodes.Add(new DependencyNode
+                            if (!string.IsNullOrEmpty(step.TargetFilePath) && nodes.All(n => n.Id != step.TargetFilePath))
                             {
-                                Id = step.TargetFilePath,
-                                Label = Path.GetFileName(step.TargetFilePath),
-                                NodeType = GraphNodeType.File,
-                                FilePath = step.TargetFilePath,
-                                ParentId = !string.IsNullOrEmpty(targetDir) ? $"folder:{targetDir}" : null,
-                                ChangeStatus = FileChangeType.Unchanged
-                            });
+                                var targetDir = Path.GetDirectoryName(step.TargetFilePath)?.Replace('\\', '/');
+                                EnsureFolderHierarchy(nodes, targetDir);
+                                nodes.Add(new DependencyNode
+                                {
+                                    Id = step.TargetFilePath,
+                                    Label = Path.GetFileName(step.TargetFilePath),
+                                    NodeType = GraphNodeType.File,
+                                    FilePath = step.TargetFilePath,
+                                    ParentId = !string.IsNullOrEmpty(targetDir) ? $"folder:{targetDir}" : null,
+                                    ChangeStatus = FileChangeType.Unchanged
+                                });
+                            }
                         }
                     }
                 }
@@ -379,6 +382,7 @@ public class RepositoryService : IRepositoryService
             MergeBaseSha = mergeBase,
             IsMergedBranch = isMergedBranch,
             ForkPointRef = forkPointRef,
+            HasFullContext = includeFullContext,
             AheadCount = ahead,
             BehindCount = behind,
             TotalLinesAdded = totalAdded,

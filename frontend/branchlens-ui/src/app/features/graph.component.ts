@@ -123,18 +123,26 @@ export interface HoveredEdgeInfo {
               </button>
               <button 
                 (click)="setGraphScope('full')"
+                [disabled]="state.isFullContextLoading()"
                 [class.bg-[var(--bg-surface-hover)]]="graphScope() === 'full'"
                 [class.text-cyan-400]="graphScope() === 'full'"
                 [class.font-semibold]="graphScope() === 'full'"
                 [class.text-[var(--text-muted)]]="graphScope() !== 'full'"
-                class="flex items-center space-x-1 px-2 py-1 rounded text-[11px] transition-colors cursor-pointer"
+                class="flex items-center space-x-1.5 px-2 py-1 rounded text-[11px] transition-colors cursor-pointer disabled:opacity-60"
                 title="Show branch changes plus connected unchanged base repository files">
-                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <circle cx="12" cy="12" r="10"></circle>
-                  <line x1="2" y1="12" x2="22" y2="12"></line>
-                  <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1 4-10z"></path>
-                </svg>
-                <span>Full Context</span>
+                @if (state.isFullContextLoading()) {
+                  <svg class="w-3.5 h-3.5 animate-spin text-cyan-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"></path>
+                  </svg>
+                  <span>Loading Context...</span>
+                } @else {
+                  <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <circle cx="12" cy="12" r="10"></circle>
+                    <line x1="2" y1="12" x2="22" y2="12"></line>
+                    <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1 4-10z"></path>
+                  </svg>
+                  <span>Full Context</span>
+                }
               </button>
             </div>
 
@@ -365,6 +373,25 @@ export interface HoveredEdgeInfo {
               <span>Incoming:</span>
               <span class="px-1.5 py-0.2 rounded bg-purple-500/20 text-purple-300 font-mono text-[11px] font-bold">{{ incomingCount() }}</span>
             </div>
+
+            <!-- Inspect in Changes Explorer Action (same behavior as in Review History) -->
+            @if (canInspectSelectedNode()) {
+              <span class="text-[var(--border-subtle)]">|</span>
+
+              <button 
+                (click)="inspectSelectedNode()"
+                class="flex items-center space-x-1.5 px-2.5 py-1 rounded bg-[var(--bg-canvas)] hover:bg-[var(--bg-surface-hover)] border border-indigo-500/40 hover:border-indigo-400 text-indigo-300 hover:text-indigo-200 text-[11px] font-medium transition-colors cursor-pointer shadow-sm"
+                title="Inspect this file in Changes Explorer">
+                <svg class="w-3.5 h-3.5 text-indigo-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                  <polyline points="14 2 14 8 20 8"></polyline>
+                  <line x1="16" y1="13" x2="8" y2="13"></line>
+                  <line x1="16" y1="17" x2="8" y2="17"></line>
+                  <polyline points="10 9 9 9 8 9"></polyline>
+                </svg>
+                <span>Inspect</span>
+              </button>
+            }
 
             <span class="text-[var(--border-subtle)]">|</span>
 
@@ -1179,9 +1206,16 @@ export class GraphComponent implements OnInit, OnDestroy {
     }
   }
 
-  public setGraphScope(scope: 'branch' | 'full'): void {
+  public async setGraphScope(scope: 'branch' | 'full'): Promise<void> {
     if (this.graphScope() === scope) return;
     this.graphScope.set(scope);
+
+    if (scope === 'full') {
+      const comp = this.state.currentComparison();
+      if (comp && !comp.hasFullContext) {
+        await this.state.loadFullContext();
+      }
+    }
     this.renderGraph();
   }
 
@@ -1197,21 +1231,19 @@ export class GraphComponent implements OnInit, OnDestroy {
         {
           selector: 'node',
           style: {
-            'label': 'data(displayLabel)',
+            'label': 'data(label)',
             'color': '#f8fafc',
             'font-size': '11px',
             'font-weight': 600,
             'font-family': 'Inter, system-ui, sans-serif',
             'text-valign': 'center',
             'text-halign': 'center',
-            'text-wrap': 'wrap',
-            'text-max-width': '220px',
             'background-color': '#151926',
             'border-width': 2.0,
             'border-color': '#3b476b',
             'width': 'label',
             'height': 38,
-            'padding': '12px',
+            'padding': '14px',
             'shape': 'roundrectangle'
           }
         },
@@ -1298,7 +1330,7 @@ export class GraphComponent implements OnInit, OnDestroy {
             'background-height': '16px',
             'background-fit': 'none',
             'background-clip': 'none',
-            'height': 48
+            'height': 40
           }
         },
         // Question Node (Amber Question badge in top right corner & border, takes precedence)
@@ -1314,7 +1346,7 @@ export class GraphComponent implements OnInit, OnDestroy {
             'background-height': '16px',
             'background-fit': 'none',
             'background-clip': 'none',
-            'height': 48
+            'height': 40
           }
         },
         // Node Selected Focus (The clicked class box - prominently highlighted)
@@ -1895,7 +1927,6 @@ export class GraphComponent implements OnInit, OnDestroy {
         data: {
           id: folder.id,
           label: folder.label,
-          displayLabel: folder.label,
           parent: folder.parentId && neededFolderIds.has(folder.parentId) ? folder.parentId : undefined,
           changeStatus: 'Unchanged',
           nodeType: 'Folder'
@@ -1911,16 +1942,12 @@ export class GraphComponent implements OnInit, OnDestroy {
       const hasQ = this.state.hasQuestions(normTarget);
       const isRev = matchingFile?.isReviewed ?? false;
       const reviewStatus = hasQ ? 'question' : (isRev ? 'reviewed' : 'none');
-      const displayLabel = hasQ 
-        ? `[? QUESTION]\n${file.label}` 
-        : (isRev ? `[✓ REVIEWED]\n${file.label}` : file.label);
 
       elements.push({
         group: 'nodes',
         data: {
           id: file.id,
           label: file.label,
-          displayLabel,
           filePath: file.filePath,
           parent: file.parentId && neededFolderIds.has(file.parentId) ? file.parentId : undefined,
           changeStatus: file.changeStatus,
@@ -2288,9 +2315,78 @@ export class GraphComponent implements OnInit, OnDestroy {
     this.outgoingCount.set(0);
   }
 
+  public getSelectedFileForInspection(): ChangedFile | null {
+    const ids = this.selectedNodeIds();
+    if (ids.length === 0) {
+      const selectedNode = this.state.selectedNode();
+      if (!selectedNode?.filePath) return null;
+      return this.findFileByPathOrLabel(selectedNode.filePath, selectedNode.label);
+    }
+    const id = ids[0];
+    const comp = this.state.currentComparison();
+    if (!comp) return null;
+
+    const node = comp.graphNodes.find(n => n.id === id);
+    const targetPath = node?.filePath || id;
+    const label = node?.label || this.getBasename(id);
+
+    return this.findFileByPathOrLabel(targetPath, label);
+  }
+
+  public findFileByPathOrLabel(targetPath: string, label?: string): ChangedFile | null {
+    const comp = this.state.currentComparison();
+    if (!comp) return null;
+
+    const normalizedTarget = this.state.normalizePath(targetPath);
+
+    // 1. Direct or normalized path match
+    let file = comp.changedFiles.find(f => 
+      this.state.normalizePath(f.path) === normalizedTarget || 
+      f.path === targetPath
+    );
+
+    // 2. Basename / filename match
+    if (!file && label) {
+      file = comp.changedFiles.find(f => 
+        f.path.endsWith('/' + label) || 
+        f.path.endsWith('\\' + label) || 
+        f.path === label
+      );
+    }
+
+    // 3. Fallback: if not found in changedFiles (e.g. unchanged base repo file in full context)
+    if (!file && targetPath && !targetPath.startsWith('folder:')) {
+      const ext = targetPath.includes('.') ? '.' + targetPath.split('.').pop()! : '';
+      file = {
+        path: targetPath,
+        status: 'Unchanged',
+        linesAdded: 0,
+        linesDeleted: 0,
+        isTestFile: false,
+        hasTests: false,
+        isUncommitted: false,
+        isReviewed: false,
+        fileExtension: ext
+      };
+    }
+
+    return file || null;
+  }
+
+  public canInspectSelectedNode(): boolean {
+    return this.getSelectedFileForInspection() !== null;
+  }
+
+  public inspectSelectedNode(): void {
+    const file = this.getSelectedFileForInspection();
+    if (!file) return;
+
+    this.state.selectFile(file);
+    this.state.setWorkspace('explorer');
+  }
+
   public openDiffForNode(node: DependencyNode): void {
-    if (!node.filePath) return;
-    const file = this.state.currentComparison()?.changedFiles.find(f => f.path === node.filePath);
+    const file = this.findFileByPathOrLabel(node.filePath || node.id, node.label);
     if (file) {
       this.state.selectFile(file);
       this.state.setWorkspace('explorer');

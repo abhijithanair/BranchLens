@@ -74,7 +74,8 @@ public class RoslynAnalyzerTests
             sampleRepo,
             changedFiles,
             "main",
-            "feature/ai-payment-pipeline"
+            "feature/ai-payment-pipeline",
+            includeFullContext: true
         );
 
         result.DiscoveredEdges.Should().NotBeEmpty();
