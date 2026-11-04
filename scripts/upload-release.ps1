@@ -1,9 +1,10 @@
-$credInput = @"
-protocol=https
-host=github.com
-
-"@
-$credOutput = $credInput | git credential fill
+$credInput = "protocol=https`nhost=github.com`n`n"
+$gcmPath = "C:\Program Files\Git\mingw64\bin\git-credential-manager.exe"
+if (Test-Path $gcmPath) {
+    $credOutput = $credInput | & $gcmPath get
+} else {
+    $credOutput = $credInput | git credential fill
+}
 $token = ($credOutput | Select-String 'password=(.+)').Matches.Groups[1].Value.Trim()
 
 if (-not $token) {
