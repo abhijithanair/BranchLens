@@ -15,7 +15,7 @@ Write-Host "==========================================================" -Foregro
 Write-Host "`n[1/4] Building Angular frontend for production..." -ForegroundColor Yellow
 Push-Location "$rootDir\frontend\branchlens-ui"
 try {
-    npm run build
+    npm.cmd run build
 } finally {
     Pop-Location
 }

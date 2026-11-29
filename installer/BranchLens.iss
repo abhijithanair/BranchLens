@@ -2,7 +2,7 @@
 ; Non-Admin Per-User Modern Windows Installer
 
 #define MyAppName "BranchLens"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.1.0"
 #define MyAppPublisher "BranchLens Team"
 #define MyAppURL "https://github.com/abhijithanair/BranchLens"
 #define MyAppExeName "BranchLens.Desktop.exe"
