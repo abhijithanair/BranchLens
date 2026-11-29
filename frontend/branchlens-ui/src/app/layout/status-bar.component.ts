@@ -50,6 +50,14 @@ import { StateService } from '../core/services/state.service';
           <span class="text-[var(--border-default)]">|</span>
         }
 
+        @if (state.isReanalyzingGraph()) {
+          <div class="flex items-center space-x-1.5 text-indigo-400">
+            <span class="w-2.5 h-2.5 border-2 border-indigo-400 border-t-transparent rounded-full animate-spin"></span>
+            <span>Re-analyzing graph &amp; symbols...</span>
+          </div>
+          <span class="text-[var(--border-default)]">|</span>
+        }
+
         <!-- API Status -->
         <div class="flex items-center space-x-1.5">
           <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>

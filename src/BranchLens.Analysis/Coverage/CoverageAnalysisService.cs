@@ -158,7 +158,11 @@ public class CoverageAnalysisService : ICoverageAnalysisService
             // Generate UncoveredBlocks from symbols
             var symbols = file.Symbols ?? new List<CodeSymbol>();
             var fileName = Path.GetFileName(file.Path);
-            var suggestedTestName = $"{Path.GetFileNameWithoutExtension(file.Path)}Tests{Path.GetExtension(file.Path)}";
+            var ext = Path.GetExtension(file.Path);
+            var baseName = Path.GetFileNameWithoutExtension(file.Path);
+            var suggestedTestName = ext.ToLowerInvariant() is ".ts" or ".tsx" or ".js" or ".jsx"
+                ? $"{baseName}.test{ext}"
+                : $"{baseName}Tests{ext}";
 
             if (symbols.Count > 0)
             {

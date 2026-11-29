@@ -8,7 +8,6 @@ import { EmptyStateComponent } from './features/empty-state.component';
 import { OverviewComponent } from './features/overview.component';
 import { ExplorerComponent } from './features/explorer.component';
 import { GraphComponent } from './features/graph.component';
-import { GroupsComponent } from './features/groups.component';
 import { ReviewComponent } from './features/review.component';
 import { SettingsComponent } from './features/settings.component';
 import { CommandPaletteComponent } from './shared/command-palette.component';
@@ -27,7 +26,6 @@ import { StateService } from './core/services/state.service';
     OverviewComponent,
     ExplorerComponent,
     GraphComponent,
-    GroupsComponent,
     ReviewComponent,
     SettingsComponent,
     CommandPaletteComponent

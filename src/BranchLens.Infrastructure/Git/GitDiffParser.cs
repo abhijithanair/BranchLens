@@ -159,6 +159,8 @@ public static class GitDiffParser
                 path = renameParts[1].Trim().Trim('"').Replace('\\', '/');
             }
 
+            if (string.IsNullOrWhiteSpace(path) || path.EndsWith('/')) continue;
+
             var status = FileChangeType.Modified;
             if (indexStatus == 'A' || workTreeStatus == 'A' || (indexStatus == '?' && workTreeStatus == '?'))
                 status = FileChangeType.Added;

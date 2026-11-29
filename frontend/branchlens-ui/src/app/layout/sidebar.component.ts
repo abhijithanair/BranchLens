@@ -116,27 +116,7 @@ import { StateService, WorkspaceTab } from '../core/services/state.service';
           }
         </button>
 
-        <!-- 4. Change Groups -->
-        <button 
-          (click)="state.setWorkspace('groups')"
-          [title]="!isExpanded() ? 'Change Groups' : ''"
-          [class.bg-indigo-600]="state.activeWorkspace() === 'groups'"
-          [class.text-white]="state.activeWorkspace() === 'groups'"
-          [class.text-[var(--text-secondary)]]="state.activeWorkspace() !== 'groups'"
-          [class.hover:bg-[var(--bg-surface-hover)]]="state.activeWorkspace() !== 'groups'"
-          [class.hover:text-[var(--text-primary)]]="state.activeWorkspace() !== 'groups'"
-          class="w-full h-9 rounded-lg flex items-center px-2.5 space-x-3 transition-colors text-xs font-medium group">
-          <svg class="w-4 h-4 shrink-0 text-amber-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
-            <polyline points="2 17 12 22 22 17"></polyline>
-            <polyline points="2 12 12 17 22 12"></polyline>
-          </svg>
-          @if (isExpanded()) {
-            <span class="truncate">Change Groups</span>
-          }
-        </button>
-
-        <!-- 5. Review History -->
+        <!-- 4. Review History -->
         <button 
           (click)="state.setWorkspace('review')"
           [title]="!isExpanded() ? 'Review History' : ''"

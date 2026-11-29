@@ -1,25 +1,62 @@
-import { Component, computed, signal, effect, ChangeDetectorRef, OnInit, OnDestroy } from '@angular/core';
+import { Component, computed, signal, effect, ChangeDetectorRef, OnInit, OnDestroy, untracked } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
+import { SafeHtml } from '@angular/platform-browser';
 import { StateService } from '../core/services/state.service';
 import { ChangedFile, CodeSymbol, LineQuestion } from '../core/models/models';
 import { ApiService } from '../core/services/api.service';
+import { SyntaxHighlightService } from '../core/services/syntax-highlight.service';
+import { ThemeService } from '../core/services/theme.service';
 
 type FilterType = 'All' | 'Modified' | 'Added' | 'Deleted' | 'Tests' | 'Uncommitted';
 type ViewMode = 'unified' | 'split';
 
+interface GapInfo {
+  gapId: string;
+  startOld: number;
+  startNew: number;
+  endNew: number;
+  count: number;
+  isTail?: boolean;
+}
+
+interface ParsedHunk {
+  header: string;
+  oldStart: number;
+  newStart: number;
+  oldEnd: number;
+  newEnd: number;
+  lines: DiffLine[];
+}
+
 interface DiffLine {
-  type: 'add' | 'delete' | 'context' | 'header';
+  type: 'add' | 'delete' | 'context' | 'header' | 'collapsed' | 'gap-collapse';
   oldLineNumber?: number;
   newLineNumber?: number;
   content: string;
+  highlightedHtml?: SafeHtml;
+  gapInfo?: GapInfo;
+  gapId?: string;
+  blockId?: string;
+  collapsedCount?: number;
+  collapsedStartLine?: number;
+  collapsedEndLine?: number;
 }
 
 interface SplitDiffRow {
-  left?: { lineNum: number; content: string; type: 'delete' | 'context' };
-  right?: { lineNum: number; content: string; type: 'add' | 'context' };
+  left?: { lineNum: number; content: string; type: 'delete' | 'context'; highlightedHtml?: SafeHtml };
+  right?: { lineNum: number; content: string; type: 'add' | 'context'; highlightedHtml?: SafeHtml };
   isHeader?: boolean;
   headerContent?: string;
+  gapInfo?: GapInfo;
+  isGapCollapse?: boolean;
+  gapId?: string;
+  gapCount?: number;
+  isCollapsed?: boolean;
+  blockId?: string;
+  collapsedCount?: number;
+  collapsedStartLine?: number;
+  collapsedEndLine?: number;
 }
 
 @Component({
@@ -68,6 +105,8 @@ interface SplitDiffRow {
           @for (file of filteredFiles(); track file.path) {
             <button 
               (click)="onSelectFile(file)"
+              (dblclick)="onFileDoubleClick(file)"
+              title="Click to inspect diff • Double-click to open in VS Code"
               [class.bg-[var(--bg-surface-elevated)]]="state.selectedFile()?.path === file.path"
               [class.border-l-2]="state.selectedFile()?.path === file.path"
               [class.border-indigo-500]="state.selectedFile()?.path === file.path"
@@ -162,7 +201,10 @@ interface SplitDiffRow {
           <!-- File Details Toolbar -->
           <div class="h-12 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 flex items-center justify-between shrink-0 gap-3">
             <div class="flex items-center space-x-3 truncate min-w-0 max-w-[45%]">
-              <span class="font-mono text-xs font-semibold text-[var(--text-primary)] truncate" [title]="file.path">
+              <span 
+                (dblclick)="onFileDoubleClick(file)"
+                class="font-mono text-xs font-semibold text-[var(--text-primary)] truncate cursor-pointer hover:text-indigo-400 transition-colors" 
+                [title]="file.path + ' (Double-click to open in VS Code)'">
                 {{ file.path }}
               </span>
               <span class="px-2 py-0.5 rounded text-[10px] font-medium"
@@ -240,6 +282,28 @@ interface SplitDiffRow {
                 </button>
               }
 
+              <!-- Collapse / Expand Unchanged Context Toggle -->
+              <button 
+                (click)="toggleCollapseContext()"
+                [class.bg-indigo-600]="collapseContext()"
+                [class.text-white]="collapseContext()"
+                [class.border-indigo-500]="collapseContext()"
+                [class.bg-[var(--bg-canvas)]]="!collapseContext()"
+                [class.text-[var(--text-secondary)]]="!collapseContext()"
+                class="px-2.5 py-1 rounded border border-[var(--border-subtle)] text-[11px] font-medium flex items-center space-x-1.5 transition-colors cursor-pointer shrink-0"
+                title="{{ collapseContext() ? 'Show unchanged context lines around edits' : 'Collapse unchanged context lines to focus on edits' }}">
+                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  @if (collapseContext()) {
+                    <polyline points="7 13 12 18 17 13"></polyline>
+                    <polyline points="7 6 12 11 17 6"></polyline>
+                  } @else {
+                    <polyline points="17 11 12 6 7 11"></polyline>
+                    <polyline points="17 18 12 13 7 18"></polyline>
+                  }
+                </svg>
+                <span class="hidden sm:inline">{{ collapseContext() ? 'Show Context' : 'Collapse Context' }}</span>
+              </button>
+
               <!-- Split / Unified Toggle -->
               <div class="flex items-center bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded p-0.5 text-xs">
                 <button 
@@ -307,11 +371,42 @@ interface SplitDiffRow {
                   <div class="w-fit min-w-full divide-y divide-white/5">
                     @for (line of diffLines(); track $index) {
                       @if (line.type === 'header') {
-                        <div class="sticky left-0 bg-indigo-950/60 text-indigo-300 font-semibold px-4 py-1.5 text-[11px] border-y border-indigo-500/20 backdrop-blur-sm z-20 w-full min-w-full">
-                          {{ line.content }}
+                        <div class="sticky left-0 bg-indigo-950/60 text-indigo-300 font-semibold px-4 py-1.5 text-[11px] border-y border-indigo-500/20 backdrop-blur-sm z-20 w-full min-w-full flex items-center justify-between gap-4">
+                          <span class="truncate">{{ line.content }}</span>
+                          @if (line.gapInfo; as gap) {
+                            <button 
+                              (click)="expandGap(gap)"
+                              [disabled]="expandingGapId() === gap.gapId"
+                              class="px-2 py-0.5 rounded bg-indigo-500/20 hover:bg-indigo-500/35 border border-indigo-400/30 text-indigo-200 text-[10px] font-medium flex items-center space-x-1 transition-colors cursor-pointer shrink-0 disabled:opacity-50">
+                              <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <polyline points="7 15 12 20 17 15"></polyline>
+                                <polyline points="7 9 12 4 17 9"></polyline>
+                              </svg>
+                              <span>{{ expandingGapId() === gap.gapId ? 'Loading...' : (gap.isTail ? 'Expand remaining context' : 'Expand ' + gap.count + ' unchanged lines') }}</span>
+                            </button>
+                          }
                         </div>
+                      } @else if (line.type === 'gap-collapse') {
+                        <div class="sticky left-0 bg-[var(--bg-surface-elevated)]/70 text-[var(--text-muted)] px-4 py-1 text-[10px] border-y border-[var(--border-subtle)] flex items-center justify-between w-full min-w-full">
+                          <span class="font-mono">Expanded {{ line.collapsedCount }} unchanged context lines</span>
+                          <button 
+                            (click)="collapseGap(line.gapId!)"
+                            class="px-2 py-0.5 rounded bg-[var(--bg-canvas)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-subtle)] text-[10px] text-[var(--text-secondary)] cursor-pointer transition-colors">
+                            ▾ Collapse
+                          </button>
+                        </div>
+                      } @else if (line.type === 'collapsed') {
+                        <button 
+                          (click)="toggleContextBlock(line.blockId!)"
+                          class="sticky left-0 w-full min-w-full px-4 py-1 bg-[var(--bg-surface-elevated)]/50 hover:bg-indigo-500/15 text-[var(--text-muted)] hover:text-indigo-300 text-[10px] font-mono flex items-center space-x-2 border-y border-[var(--border-subtle)]/60 cursor-pointer transition-colors text-left">
+                          <svg class="w-3 h-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <polyline points="9 18 15 12 9 6"></polyline>
+                          </svg>
+                          <span>{{ line.collapsedCount }} unchanged context line{{ line.collapsedCount === 1 ? '' : 's' }} (Lines {{ line.collapsedStartLine }}–{{ line.collapsedEndLine }}) — Click to expand</span>
+                        </button>
                       } @else {
-                        @let lineNum = line.newLineNumber || line.oldLineNumber;
+                        @let lineNum = line.type === 'delete' ? line.oldLineNumber : (line.newLineNumber || line.oldLineNumber);
+                        @let lineSide = getLineSide(line);
                         <div class="group flex flex-col w-fit min-w-full">
                           <div 
                             [id]="line.newLineNumber ? 'diff-line-new-' + line.newLineNumber : (line.oldLineNumber ? 'diff-line-old-' + line.oldLineNumber : null)"
@@ -335,17 +430,17 @@ interface SplitDiffRow {
 
                               <!-- Question Button / Badge -->
                               <div class="w-5 flex items-center justify-center">
-                                @if (lineNum && hasQuestionOnLine(file.path, lineNum)) {
+                                @if (lineNum && hasQuestionOnLine(file.path, lineNum, lineSide)) {
                                   <button 
-                                    (click)="toggleQuestionForm(lineNum)"
+                                    (click)="toggleQuestionForm(lineNum, lineSide)"
                                     title="Line has questions. Click to view/add."
                                     class="w-4 h-4 rounded bg-amber-500 hover:bg-amber-400 text-black text-[10px] font-black flex items-center justify-center cursor-pointer shadow-sm hover:scale-110 transition-transform">
                                     ?
                                   </button>
                                 } @else if (lineNum) {
                                   <button 
-                                    (click)="toggleQuestionForm(lineNum)"
-                                    title="Ask a question about Line {{ lineNum }}"
+                                    (click)="toggleQuestionForm(lineNum, lineSide)"
+                                    title="Ask a question about {{ lineSide === 'old' ? 'Old ' : '' }}Line {{ lineNum }}"
                                     class="w-4 h-4 rounded text-amber-400 hover:text-white hover:bg-amber-500/30 text-[10px] font-bold flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer">
                                     ?
                                   </button>
@@ -366,22 +461,26 @@ interface SplitDiffRow {
                               </div>
                             </div>
 
-                            <!-- Code Line (Full text with whitespace-pre, no per-line scrollbar!) -->
-                            <div class="px-3 py-0.5 whitespace-pre text-[11px] select-text"
-                              [class.text-emerald-300]="line.type === 'add'"
-                              [class.text-rose-300]="line.type === 'delete'"
-                              [class.text-[var(--text-primary)]]="line.type === 'context'">
-                              {{ line.content }}
-                            </div>
+                            <!-- Code Line (Syntax Highlighted with Monaco, preserves whitespace-pre) -->
+                            @if (line.highlightedHtml) {
+                              <div class="px-3 py-0.5 whitespace-pre text-[11px] select-text diff-code-line" [innerHTML]="line.highlightedHtml"></div>
+                            } @else {
+                              <div class="px-3 py-0.5 whitespace-pre text-[11px] select-text"
+                                [class.text-emerald-300]="line.type === 'add'"
+                                [class.text-rose-300]="line.type === 'delete'"
+                                [class.text-[var(--text-primary)]]="line.type === 'context'">
+                                {{ line.content }}
+                              </div>
+                            }
                           </div>
 
                           <!-- Existing Questions on this Line -->
-                          @if (!hideQuestions() && lineNum && getQuestionsOnLine(file.path, lineNum); as lineQs) {
+                          @if (!hideQuestions() && lineNum && getQuestionsOnLine(file.path, lineNum, lineSide); as lineQs) {
                             @for (q of lineQs; track q.id) {
                               <div class="sticky left-0 ml-14 my-1 p-2 rounded-r bg-amber-950/60 border-l-4 border-amber-500 text-xs flex items-start justify-between space-x-3 max-w-2xl shadow-sm z-10">
                                 <div class="flex-1 min-w-0">
                                   <div class="flex items-center space-x-2 mb-0.5">
-                                    <span class="px-1.5 py-0.2 rounded text-[9px] bg-amber-500/20 text-amber-300 font-bold uppercase tracking-wider">Line {{ q.lineNumber }} Question</span>
+                                    <span class="px-1.5 py-0.2 rounded text-[9px] bg-amber-500/20 text-amber-300 font-bold uppercase tracking-wider">{{ q.side === 'old' ? 'Old Line ' + q.lineNumber : 'Line ' + q.lineNumber }} Question</span>
                                     <span class="text-[10px] text-[var(--text-muted)]">{{ q.createdAt | date:'shortTime' }}</span>
                                   </div>
                                   <p class="text-xs text-amber-100 font-mono select-text">{{ q.question }}</p>
@@ -400,12 +499,12 @@ interface SplitDiffRow {
                           }
 
                           <!-- Inline Question Form -->
-                          @if (lineNum && activeQuestionLine() === lineNum) {
+                          @if (isQuestionFormActive(lineNum, lineSide)) {
                             <div class="sticky left-0 ml-14 my-1.5 p-3 rounded-md bg-[var(--bg-canvas)] border border-amber-500/50 shadow-lg max-w-2xl z-10 space-y-2">
                               <div class="flex items-center justify-between">
                                 <span class="text-xs font-semibold text-amber-400 flex items-center space-x-1.5">
                                   <span class="w-2 h-2 rounded-full bg-amber-400"></span>
-                                  <span>Add Question on Line {{ lineNum }}</span>
+                                  <span>Add Question on {{ lineSide === 'old' ? 'Old ' : '' }}Line {{ lineNum }}</span>
                                 </span>
                                 <button (click)="closeQuestionForm()" class="text-xs text-[var(--text-muted)] hover:text-white cursor-pointer">✕</button>
                               </div>
@@ -420,7 +519,7 @@ interface SplitDiffRow {
                                   Cancel
                                 </button>
                                 <button 
-                                  (click)="submitQuestion(file.path, lineNum)"
+                                  (click)="submitQuestion(file.path, lineNum, lineSide)"
                                   [disabled]="!newQuestionText.trim()"
                                   class="px-3 py-1 rounded bg-amber-600 hover:bg-amber-500 disabled:opacity-40 text-white font-medium text-xs shadow-sm transition-colors cursor-pointer">
                                   Save Question
@@ -438,11 +537,42 @@ interface SplitDiffRow {
                   <div class="w-fit min-w-full divide-y divide-white/5">
                     @for (row of splitRows(); track $index) {
                       @if (row.isHeader) {
-                        <div class="sticky left-0 bg-indigo-950/60 text-indigo-300 font-semibold px-4 py-1.5 text-[11px] border-y border-indigo-500/20 backdrop-blur-sm z-20 w-full min-w-full">
-                          {{ row.headerContent }}
+                        <div class="sticky left-0 bg-indigo-950/60 text-indigo-300 font-semibold px-4 py-1.5 text-[11px] border-y border-indigo-500/20 backdrop-blur-sm z-20 w-full min-w-full flex items-center justify-between gap-4">
+                          <span class="truncate">{{ row.headerContent }}</span>
+                          @if (row.gapInfo; as gap) {
+                            <button 
+                              (click)="expandGap(gap)"
+                              [disabled]="expandingGapId() === gap.gapId"
+                              class="px-2 py-0.5 rounded bg-indigo-500/20 hover:bg-indigo-500/35 border border-indigo-400/30 text-indigo-200 text-[10px] font-medium flex items-center space-x-1 transition-colors cursor-pointer shrink-0 disabled:opacity-50">
+                              <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <polyline points="7 15 12 20 17 15"></polyline>
+                                <polyline points="7 9 12 4 17 9"></polyline>
+                              </svg>
+                              <span>{{ expandingGapId() === gap.gapId ? 'Loading...' : (gap.isTail ? 'Expand remaining context' : 'Expand ' + gap.count + ' unchanged lines') }}</span>
+                            </button>
+                          }
                         </div>
+                      } @else if (row.isGapCollapse) {
+                        <div class="sticky left-0 bg-[var(--bg-surface-elevated)]/70 text-[var(--text-muted)] px-4 py-1 text-[10px] border-y border-[var(--border-subtle)] flex items-center justify-between w-full min-w-full">
+                          <span class="font-mono">Expanded {{ row.gapCount }} unchanged context lines</span>
+                          <button 
+                            (click)="collapseGap(row.gapId!)"
+                            class="px-2 py-0.5 rounded bg-[var(--bg-canvas)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-subtle)] text-[10px] text-[var(--text-secondary)] cursor-pointer transition-colors">
+                            ▾ Collapse
+                          </button>
+                        </div>
+                      } @else if (row.isCollapsed) {
+                        <button 
+                          (click)="toggleContextBlock(row.blockId!)"
+                          class="sticky left-0 w-full min-w-full px-4 py-1 bg-[var(--bg-surface-elevated)]/50 hover:bg-indigo-500/15 text-[var(--text-muted)] hover:text-indigo-300 text-[10px] font-mono flex items-center space-x-2 border-y border-[var(--border-subtle)]/60 cursor-pointer transition-colors text-left">
+                          <svg class="w-3 h-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <polyline points="9 18 15 12 9 6"></polyline>
+                          </svg>
+                          <span>{{ row.collapsedCount }} unchanged context line{{ row.collapsedCount === 1 ? '' : 's' }} (Lines {{ row.collapsedStartLine }}–{{ row.collapsedEndLine }}) — Click to expand</span>
+                        </button>
                       } @else {
-                        @let rowLine = row.right?.lineNum || row.left?.lineNum;
+                        @let rowLine = row.right?.lineNum ?? row.left?.lineNum;
+                        @let rowSide = getSplitRowSide(row);
                         <div class="group flex flex-col w-fit min-w-full">
                           <div 
                             [id]="row.right?.lineNum ? 'diff-line-new-' + row.right?.lineNum : (row.left?.lineNum ? 'diff-line-old-' + row.left?.lineNum : null)"
@@ -457,14 +587,27 @@ interface SplitDiffRow {
                             <div 
                               [class.bg-rose-500-10]="row.left?.type === 'delete'"
                               class="flex items-center">
-                              <div class="w-12 text-right pr-2 py-0.5 text-[10px] text-[var(--text-muted)] select-none shrink-0 font-mono border-r border-[var(--border-subtle)] bg-[var(--bg-surface)]">
-                                {{ row.left?.lineNum || '' }}
+                              <div class="w-14 text-right pr-2 py-0.5 text-[10px] text-[var(--text-muted)] select-none shrink-0 font-mono border-r border-[var(--border-subtle)] bg-[var(--bg-surface)] flex items-center justify-between pl-1">
+                                @if (!row.right && row.left) {
+                                  @if (hasQuestionOnLine(file.path, row.left.lineNum, 'old')) {
+                                    <button (click)="toggleQuestionForm(row.left.lineNum, 'old')" title="Line has question" class="w-3.5 h-3.5 rounded bg-amber-500 text-black text-[9px] font-bold flex items-center justify-center cursor-pointer shadow-sm">?</button>
+                                  } @else {
+                                    <button (click)="toggleQuestionForm(row.left.lineNum, 'old')" title="Add question on old line" class="w-3.5 h-3.5 rounded text-amber-400 hover:text-white opacity-0 group-hover:opacity-100 text-[9px] font-bold flex items-center justify-center cursor-pointer">?</button>
+                                  }
+                                } @else {
+                                  <span></span>
+                                }
+                                <span>{{ row.left?.lineNum || '' }}</span>
                               </div>
-                              <div class="px-3 py-0.5 whitespace-pre text-[11px]"
-                                [class.text-rose-300]="row.left?.type === 'delete'"
-                                [class.text-[var(--text-primary)]]="row.left?.type === 'context'">
-                                {{ row.left?.content || '' }}
-                              </div>
+                              @if (row.left?.highlightedHtml) {
+                                <div class="px-3 py-0.5 whitespace-pre text-[11px] diff-code-line" [innerHTML]="row.left?.highlightedHtml"></div>
+                              } @else {
+                                <div class="px-3 py-0.5 whitespace-pre text-[11px]"
+                                  [class.text-rose-300]="row.left?.type === 'delete'"
+                                  [class.text-[var(--text-primary)]]="row.left?.type === 'context'">
+                                  {{ row.left?.content || '' }}
+                                </div>
+                              }
                             </div>
 
                             <!-- Right Side (New/Target) -->
@@ -472,33 +615,37 @@ interface SplitDiffRow {
                               [class.bg-emerald-500-10]="row.right?.type === 'add'"
                               class="flex items-center">
                               <div class="w-14 text-right pr-2 py-0.5 text-[10px] text-[var(--text-muted)] select-none shrink-0 font-mono border-r border-[var(--border-subtle)] bg-[var(--bg-surface)] flex items-center justify-between pl-1">
-                                @if (rowLine; as rLine) {
-                                  @if (hasQuestionOnLine(file.path, rLine)) {
-                                    <button (click)="toggleQuestionForm(rLine)" title="Line has question" class="w-3.5 h-3.5 rounded bg-amber-500 text-black text-[9px] font-bold flex items-center justify-center cursor-pointer shadow-sm">?</button>
+                                @if (row.right) {
+                                  @if (hasQuestionOnLine(file.path, row.right.lineNum, 'new')) {
+                                    <button (click)="toggleQuestionForm(row.right.lineNum, 'new')" title="Line has question" class="w-3.5 h-3.5 rounded bg-amber-500 text-black text-[9px] font-bold flex items-center justify-center cursor-pointer shadow-sm">?</button>
                                   } @else {
-                                    <button (click)="toggleQuestionForm(rLine)" title="Add question" class="w-3.5 h-3.5 rounded text-amber-400 hover:text-white opacity-0 group-hover:opacity-100 text-[9px] font-bold flex items-center justify-center cursor-pointer">?</button>
+                                    <button (click)="toggleQuestionForm(row.right.lineNum, 'new')" title="Add question" class="w-3.5 h-3.5 rounded text-amber-400 hover:text-white opacity-0 group-hover:opacity-100 text-[9px] font-bold flex items-center justify-center cursor-pointer">?</button>
                                   }
                                 } @else {
                                   <span></span>
                                 }
                                 <span>{{ row.right?.lineNum || '' }}</span>
                               </div>
-                              <div class="px-3 py-0.5 whitespace-pre text-[11px]"
-                                [class.text-emerald-300]="row.right?.type === 'add'"
-                                [class.text-[var(--text-primary)]]="row.right?.type === 'context'">
-                                {{ row.right?.content || '' }}
-                              </div>
+                              @if (row.right?.highlightedHtml) {
+                                <div class="px-3 py-0.5 whitespace-pre text-[11px] diff-code-line" [innerHTML]="row.right?.highlightedHtml"></div>
+                              } @else {
+                                <div class="px-3 py-0.5 whitespace-pre text-[11px]"
+                                  [class.text-emerald-300]="row.right?.type === 'add'"
+                                  [class.text-[var(--text-primary)]]="row.right?.type === 'context'">
+                                  {{ row.right?.content || '' }}
+                                </div>
+                              }
                             </div>
 
                           </div>
 
                           <!-- Existing Questions in Split View -->
-                          @if (!hideQuestions() && rowLine && getQuestionsOnLine(file.path, rowLine); as lineQs) {
+                          @if (!hideQuestions() && rowLine && getQuestionsOnLine(file.path, rowLine, rowSide); as lineQs) {
                             @for (q of lineQs; track q.id) {
                               <div class="sticky left-0 ml-14 my-1 p-2 rounded-r bg-amber-950/60 border-l-4 border-amber-500 text-xs flex items-start justify-between space-x-3 max-w-2xl shadow-sm z-10">
                                 <div class="flex-1 min-w-0">
                                   <div class="flex items-center space-x-2 mb-0.5">
-                                    <span class="px-1.5 py-0.2 rounded text-[9px] bg-amber-500/20 text-amber-300 font-bold uppercase tracking-wider">Line {{ q.lineNumber }} Question</span>
+                                    <span class="px-1.5 py-0.2 rounded text-[9px] bg-amber-500/20 text-amber-300 font-bold uppercase tracking-wider">{{ q.side === 'old' ? 'Old Line ' + q.lineNumber : 'Line ' + q.lineNumber }} Question</span>
                                     <span class="text-[10px] text-[var(--text-muted)]">{{ q.createdAt | date:'shortTime' }}</span>
                                   </div>
                                   <p class="text-xs text-amber-100 font-mono select-text">{{ q.question }}</p>
@@ -514,12 +661,12 @@ interface SplitDiffRow {
                           }
 
                           <!-- Inline Form in Split View -->
-                          @if (rowLine && activeQuestionLine() === rowLine) {
+                          @if (isQuestionFormActive(rowLine, rowSide)) {
                             <div class="sticky left-0 ml-14 my-1.5 p-3 rounded-md bg-[var(--bg-canvas)] border border-amber-500/50 shadow-lg max-w-2xl z-10 space-y-2">
                               <div class="flex items-center justify-between">
                                 <span class="text-xs font-semibold text-amber-400 flex items-center space-x-1.5">
                                   <span class="w-2 h-2 rounded-full bg-amber-400"></span>
-                                  <span>Add Question on Line {{ rowLine }}</span>
+                                  <span>Add Question on {{ rowSide === 'old' ? 'Old ' : '' }}Line {{ rowLine }}</span>
                                 </span>
                                 <button (click)="closeQuestionForm()" class="text-xs text-[var(--text-muted)] hover:text-white cursor-pointer">✕</button>
                               </div>
@@ -529,7 +676,7 @@ interface SplitDiffRow {
                                 class="w-full p-2 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] focus:border-amber-500 text-xs text-[var(--text-primary)] font-mono outline-none resize-y min-h-[60px]"></textarea>
                               <div class="flex items-center justify-end space-x-2">
                                 <button (click)="closeQuestionForm()" class="px-2.5 py-1 rounded hover:bg-white/5 text-xs text-[var(--text-muted)] cursor-pointer">Cancel</button>
-                                <button (click)="submitQuestion(file.path, rowLine)" [disabled]="!newQuestionText.trim()" class="px-3 py-1 rounded bg-amber-600 hover:bg-amber-500 disabled:opacity-40 text-white font-medium text-xs shadow-sm cursor-pointer">Save Question</button>
+                                <button (click)="submitQuestion(file.path, rowLine, rowSide)" [disabled]="!newQuestionText.trim()" class="px-3 py-1 rounded bg-amber-600 hover:bg-amber-500 disabled:opacity-40 text-white font-medium text-xs shadow-sm cursor-pointer">Save Question</button>
                               </div>
                             </div>
                           }
@@ -561,8 +708,9 @@ interface SplitDiffRow {
                   @for (sym of getChangedSymbols(file); track sym.id) {
                     <div 
                       (click)="onSymbolClick(file, sym)"
+                      (dblclick)="onSymbolDoubleClick(file, sym, $event)"
                       class="p-1.5 rounded hover:bg-[var(--bg-surface-elevated)] transition-colors text-xs flex items-center space-x-2 group cursor-pointer"
-                      title="Click to jump to line in diff">
+                      title="Click to jump to line in diff • Double-click to open in VS Code">
                       <span 
                         [class.bg-amber-500-20]="sym.kind === 'Class'"
                         [class.text-amber-400]="sym.kind === 'Class'"
@@ -684,21 +832,22 @@ export class ExplorerComponent implements OnInit, OnDestroy {
   public isLoadingDiff = signal<boolean>(false);
   public diffLines = signal<DiffLine[]>([]);
   public splitRows = signal<SplitDiffRow[]>([]);
+  public collapseContext = signal<boolean>(false);
+  public expandingGapId = signal<string | null>(null);
+  private expandedGaps = signal<Set<string>>(new Set());
+  private expandedContextBlocks = signal<Set<string>>(new Set());
 
   // Fast Memory Cache
   private diffCache = new Map<string, string>();
+  private fileContentCache = new Map<string, string[]>();
+  private parsedHunks: ParsedHunk[] = [];
   private activeRequestId = 0;
+  private highlightGeneration = 0;
   private currentLoadedFilePath: string | null = null;
   private currentRawDiff: string | null = null;
 
-  // Quick Sync Timer & Focus Listener (GitHub Desktop style auto-refresh)
-  private quickSyncTimer: any = null;
-  private onWindowFocus = () => {
-    this.state.quickSyncChangedFiles();
-  };
-
   // Questions State
-  public activeQuestionLine = signal<number | null>(null);
+  public activeQuestionTarget = signal<{ lineNum: number; side: 'old' | 'new' } | null>(null);
   public hideQuestions = signal<boolean>(false);
   public newQuestionText = '';
   public copyToastMessage = signal<string | null>(null);
@@ -708,41 +857,47 @@ export class ExplorerComponent implements OnInit, OnDestroy {
   }
 
   ngOnInit(): void {
-    window.addEventListener('focus', this.onWindowFocus);
-    // Instant initial check when opening explorer
+    // Instant check when opening explorer (continuous polling is managed globally by StateService)
     this.state.quickSyncChangedFiles();
-    this.quickSyncTimer = setInterval(() => {
-      this.state.quickSyncChangedFiles();
-    }, 2000);
   }
 
   ngOnDestroy(): void {
-    window.removeEventListener('focus', this.onWindowFocus);
-    if (this.quickSyncTimer) {
-      clearInterval(this.quickSyncTimer);
-      this.quickSyncTimer = null;
-    }
+    // Cleanup handled globally by StateService
   }
 
-  public toggleQuestionForm(lineNum: number): void {
-    if (this.activeQuestionLine() === lineNum) {
-      this.activeQuestionLine.set(null);
+  public getLineSide(line: DiffLine): 'old' | 'new' {
+    return line.type === 'delete' ? 'old' : 'new';
+  }
+
+  public getSplitRowSide(row: SplitDiffRow): 'old' | 'new' {
+    return row.right ? 'new' : 'old';
+  }
+
+  public isQuestionFormActive(lineNum: number | undefined, side: 'old' | 'new'): boolean {
+    const t = this.activeQuestionTarget();
+    return !!lineNum && !!t && t.lineNum === lineNum && t.side === side;
+  }
+
+  public toggleQuestionForm(lineNum: number, side: 'old' | 'new' = 'new'): void {
+    const current = this.activeQuestionTarget();
+    if (current && current.lineNum === lineNum && current.side === side) {
+      this.activeQuestionTarget.set(null);
       this.newQuestionText = '';
     } else {
-      this.activeQuestionLine.set(lineNum);
+      this.activeQuestionTarget.set({ lineNum, side });
       this.newQuestionText = '';
     }
   }
 
   public closeQuestionForm(): void {
-    this.activeQuestionLine.set(null);
+    this.activeQuestionTarget.set(null);
     this.newQuestionText = '';
   }
 
-  public submitQuestion(filePath: string, lineNum: number): void {
+  public submitQuestion(filePath: string, lineNum: number | undefined, side: 'old' | 'new' = 'new'): void {
     const text = this.newQuestionText.trim();
-    if (!text) return;
-    this.state.addQuestion(filePath, lineNum, text);
+    if (!text || !lineNum) return;
+    this.state.addQuestion(filePath, lineNum, text, side);
     this.closeQuestionForm();
   }
 
@@ -750,12 +905,23 @@ export class ExplorerComponent implements OnInit, OnDestroy {
     this.state.deleteQuestion(id);
   }
 
-  public hasQuestionOnLine(filePath: string, lineNum: number): boolean {
-    return this.state.questions().some(q => q.filePath === filePath && q.lineNumber === lineNum);
+  public hasQuestionOnLine(filePath: string, lineNum: number, side: 'old' | 'new'): boolean {
+    return this.getQuestionsOnLine(filePath, lineNum, side).length > 0;
   }
 
-  public getQuestionsOnLine(filePath: string, lineNum: number): LineQuestion[] {
-    return this.state.questions().filter(q => q.filePath === filePath && q.lineNumber === lineNum);
+  public getQuestionsOnLine(filePath: string, lineNum: number, side: 'old' | 'new'): LineQuestion[] {
+    const norm = this.state.normalizePath(filePath);
+    return this.state.questions().filter(q => {
+      if (this.state.normalizePath(q.filePath) !== norm || q.lineNumber !== lineNum) {
+        return false;
+      }
+      if (q.side) {
+        return q.side === side;
+      }
+      // Backward compatibility for questions saved without side: show on 'new' if present, else 'old'
+      const hasNewLine = this.diffLines().some(l => l.newLineNumber === lineNum);
+      return hasNewLine ? side === 'new' : side === 'old';
+    });
   }
 
   public async copyAllQuestions(): Promise<void> {
@@ -885,7 +1051,9 @@ export class ExplorerComponent implements OnInit, OnDestroy {
   constructor(
     public state: StateService,
     private api: ApiService,
-    private cdr: ChangeDetectorRef
+    private cdr: ChangeDetectorRef,
+    private syntaxHighlight: SyntaxHighlightService,
+    public theme: ThemeService
   ) {
     effect(() => {
       const selected = this.state.selectedFile();
@@ -896,6 +1064,15 @@ export class ExplorerComponent implements OnInit, OnDestroy {
       }
       if (targetLine) {
         this.scrollToTargetLine();
+      }
+    });
+
+    effect(() => {
+      this.theme.isDark();
+      if (this.parsedHunks.length > 0) {
+        untracked(() => {
+          this.rebuildDiffDisplay();
+        });
       }
     });
   }
@@ -926,7 +1103,82 @@ export class ExplorerComponent implements OnInit, OnDestroy {
   }
 
   public onSelectFile(file: ChangedFile): void {
+    if (this.state.selectedFile()?.path !== file.path) {
+      this.closeQuestionForm();
+    }
     this.state.selectFile(file);
+  }
+
+  public onFileDoubleClick(file: ChangedFile): void {
+    if (file.status === 'Deleted') return;
+    this.state.openFileInVsCode(file.path);
+  }
+
+  public onSymbolDoubleClick(file: ChangedFile, sym: CodeSymbol, event: MouseEvent): void {
+    event.stopPropagation();
+    if (file.status === 'Deleted') return;
+    this.state.openFileInVsCode(file.path, sym.span?.startLine);
+  }
+
+  public toggleCollapseContext(): void {
+    this.collapseContext.update(v => !v);
+    if (!this.collapseContext()) {
+      this.expandedContextBlocks.set(new Set());
+    }
+    this.rebuildDiffDisplay();
+  }
+
+  public toggleContextBlock(blockId: string): void {
+    const next = new Set(this.expandedContextBlocks());
+    if (next.has(blockId)) {
+      next.delete(blockId);
+    } else {
+      next.add(blockId);
+    }
+    this.expandedContextBlocks.set(next);
+    this.rebuildDiffDisplay();
+  }
+
+  public async expandGap(gap: GapInfo): Promise<void> {
+    const repo = this.state.currentRepository();
+    const comp = this.state.currentComparison();
+    const file = this.state.selectedFile();
+    if (!repo || !comp || !file) return;
+
+    const cacheKey = `${repo.path}:${file.path}:${file.isUncommitted ? 'WORKING' : comp.targetRef}`;
+    if (!this.fileContentCache.has(cacheKey)) {
+      this.expandingGapId.set(gap.gapId);
+      try {
+        const res = await this.api.getFileContent(
+          repo.path,
+          file.path,
+          file.isUncommitted ? 'WORKING' : comp.targetRef
+        );
+        const raw = (res.content || '').replace(/\r\n/g, '\n');
+        const split = raw.split('\n');
+        if (split.length > 0 && split[split.length - 1] === '') {
+          split.pop();
+        }
+        this.fileContentCache.set(cacheKey, split);
+      } catch {
+        this.expandingGapId.set(null);
+        return;
+      } finally {
+        this.expandingGapId.set(null);
+      }
+    }
+
+    const next = new Set(this.expandedGaps());
+    next.add(gap.gapId);
+    this.expandedGaps.set(next);
+    this.rebuildDiffDisplay();
+  }
+
+  public collapseGap(gapId: string): void {
+    const next = new Set(this.expandedGaps());
+    next.delete(gapId);
+    this.expandedGaps.set(next);
+    this.rebuildDiffDisplay();
   }
 
   public async loadDiff(file: ChangedFile, forceFresh: boolean = false): Promise<void> {
@@ -936,6 +1188,11 @@ export class ExplorerComponent implements OnInit, OnDestroy {
 
     const cacheKey = `${repo.path}:${file.path}:${comp.baseRef}:${comp.targetRef}:${file.isUncommitted}`;
     const isFileSwitch = this.currentLoadedFilePath !== file.path;
+
+    if (isFileSwitch) {
+      this.expandedGaps.set(new Set());
+      this.expandedContextBlocks.set(new Set());
+    }
 
     // Live uncommitted files or forceFresh must NEVER use stale cache
     if (!forceFresh && !file.isUncommitted && this.diffCache.has(cacheKey)) {
@@ -978,6 +1235,8 @@ export class ExplorerComponent implements OnInit, OnDestroy {
 
         // Silent background update: only re-parse if the diff content actually changed!
         if (this.currentRawDiff !== res.diff || isFileSwitch) {
+          const contentKey = `${repo.path}:${file.path}:${file.isUncommitted ? 'WORKING' : comp.targetRef}`;
+          this.fileContentCache.delete(contentKey);
           this.currentRawDiff = res.diff;
           this.parseDiff(res.diff);
           this.scrollToTargetLine();
@@ -986,6 +1245,7 @@ export class ExplorerComponent implements OnInit, OnDestroy {
     } catch {
       if (currentReq === this.activeRequestId) {
         if (isFileSwitch) {
+          this.parsedHunks = [];
           this.diffLines.set([]);
           this.splitRows.set([]);
           this.currentRawDiff = null;
@@ -1000,29 +1260,46 @@ export class ExplorerComponent implements OnInit, OnDestroy {
   }
 
   private parseDiff(rawDiff: string): void {
-    const lines: DiffLine[] = [];
-    const rows: SplitDiffRow[] = [];
+    this.parsedHunks = [];
     if (!rawDiff) {
       this.diffLines.set([]);
       this.splitRows.set([]);
       return;
     }
 
-    const rawLines = rawDiff.split('\n');
+    const rawLines = rawDiff.replace(/\r\n/g, '\n').split('\n');
     let oldLine = 1;
     let newLine = 1;
     let addedCount = 0;
     let deletedCount = 0;
+    let currentHunk: ParsedHunk | null = null;
 
-    for (const raw of rawLines) {
+    for (let idx = 0; idx < rawLines.length; idx++) {
+      const raw = rawLines[idx];
+      if (raw === '' && idx === rawLines.length - 1) continue;
+      if (raw.startsWith('\\')) continue;
+
       if (raw.startsWith('@@')) {
+        if (currentHunk) {
+          currentHunk.oldEnd = oldLine;
+          currentHunk.newEnd = newLine;
+          this.parsedHunks.push(currentHunk);
+        }
+
         const match = raw.match(/@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)/);
         if (match) {
           oldLine = parseInt(match[1], 10);
           newLine = parseInt(match[2], 10);
         }
-        lines.push({ type: 'header', content: raw });
-        rows.push({ isHeader: true, headerContent: raw });
+
+        currentHunk = {
+          header: raw,
+          oldStart: oldLine,
+          newStart: newLine,
+          oldEnd: oldLine,
+          newEnd: newLine,
+          lines: []
+        };
         continue;
       }
 
@@ -1041,45 +1318,51 @@ export class ExplorerComponent implements OnInit, OnDestroy {
         continue;
       }
 
+      if (!currentHunk) {
+        currentHunk = {
+          header: '@@ -1,0 +1,0 @@',
+          oldStart: oldLine,
+          newStart: newLine,
+          oldEnd: oldLine,
+          newEnd: newLine,
+          lines: []
+        };
+      }
+
       if (raw.startsWith('+')) {
         addedCount++;
         const text = raw.substring(1);
-        lines.push({
+        currentHunk.lines.push({
           type: 'add',
           newLineNumber: newLine++,
           content: text
         });
-        rows.push({
-          right: { lineNum: newLine - 1, content: text, type: 'add' }
-        });
       } else if (raw.startsWith('-')) {
         deletedCount++;
         const text = raw.substring(1);
-        lines.push({
+        currentHunk.lines.push({
           type: 'delete',
           oldLineNumber: oldLine++,
           content: text
         });
-        rows.push({
-          left: { lineNum: oldLine - 1, content: text, type: 'delete' }
-        });
       } else {
         const text = raw.startsWith(' ') ? raw.substring(1) : raw;
-        lines.push({
+        currentHunk.lines.push({
           type: 'context',
           oldLineNumber: oldLine++,
           newLineNumber: newLine++,
           content: text
         });
-        rows.push({
-          left: { lineNum: oldLine - 1, content: text, type: 'context' },
-          right: { lineNum: newLine - 1, content: text, type: 'context' }
-        });
       }
     }
 
-    this.diffLines.set(lines);
-    this.splitRows.set(rows);
+    if (currentHunk) {
+      currentHunk.oldEnd = oldLine;
+      currentHunk.newEnd = newLine;
+      this.parsedHunks.push(currentHunk);
+    }
+
+    this.rebuildDiffDisplay();
 
     // Keep active file line counts 100% synchronized with the parsed diff lines
     const activeFile = this.state.selectedFile();
@@ -1090,6 +1373,254 @@ export class ExplorerComponent implements OnInit, OnDestroy {
         this.cdr.markForCheck();
       }
     }
+  }
+
+  private rebuildDiffDisplay(): void {
+    const repo = this.state.currentRepository();
+    const comp = this.state.currentComparison();
+    const file = this.state.selectedFile();
+    if (!this.parsedHunks.length) {
+      this.diffLines.set([]);
+      this.splitRows.set([]);
+      return;
+    }
+
+    const contentKey = repo && comp && file
+      ? `${repo.path}:${file.path}:${file.isUncommitted ? 'WORKING' : comp.targetRef}`
+      : '';
+    const fullLines = contentKey ? this.fileContentCache.get(contentKey) : undefined;
+    const expanded = this.expandedGaps();
+    const canExpandGaps = !!file && file.status !== 'Added' && file.status !== 'Deleted';
+
+    const baseLines: DiffLine[] = [];
+
+    for (let idx = 0; idx < this.parsedHunks.length; idx++) {
+      const h = this.parsedHunks[idx];
+      const prevNewEnd = idx === 0 ? 1 : this.parsedHunks[idx - 1].newEnd;
+      const prevOldEnd = idx === 0 ? 1 : this.parsedHunks[idx - 1].oldEnd;
+      const gapCount = h.newStart - prevNewEnd;
+
+      if (canExpandGaps && gapCount > 0) {
+        const gapId = idx === 0 ? 'gap-before-0' : `gap-between-${idx}`;
+        const gapInfo: GapInfo = {
+          gapId,
+          startOld: prevOldEnd,
+          startNew: prevNewEnd,
+          endNew: h.newStart - 1,
+          count: gapCount
+        };
+
+        if (expanded.has(gapId) && fullLines) {
+          baseLines.push({
+            type: 'gap-collapse',
+            gapId,
+            content: '',
+            collapsedCount: gapCount
+          });
+          for (let ln = gapInfo.startNew; ln <= gapInfo.endNew; ln++) {
+            baseLines.push({
+              type: 'context',
+              oldLineNumber: gapInfo.startOld + (ln - gapInfo.startNew),
+              newLineNumber: ln,
+              content: fullLines[ln - 1] ?? ''
+            });
+          }
+          baseLines.push({ type: 'header', content: h.header });
+        } else {
+          baseLines.push({ type: 'header', content: h.header, gapInfo });
+        }
+      } else {
+        baseLines.push({ type: 'header', content: h.header });
+      }
+
+      for (const l of h.lines) {
+        baseLines.push({ ...l });
+      }
+    }
+
+    // Trailing unchanged context after last hunk
+    const lastHunk = this.parsedHunks[this.parsedHunks.length - 1];
+    if (canExpandGaps && lastHunk) {
+      const tailStartNew = lastHunk.newEnd;
+      const tailStartOld = lastHunk.oldEnd;
+      if (expanded.has('gap-tail') && fullLines) {
+        if (tailStartNew <= fullLines.length) {
+          const tailCount = fullLines.length - tailStartNew + 1;
+          baseLines.push({
+            type: 'gap-collapse',
+            gapId: 'gap-tail',
+            content: '',
+            collapsedCount: tailCount
+          });
+          for (let ln = tailStartNew; ln <= fullLines.length; ln++) {
+            baseLines.push({
+              type: 'context',
+              oldLineNumber: tailStartOld + (ln - tailStartNew),
+              newLineNumber: ln,
+              content: fullLines[ln - 1] ?? ''
+            });
+          }
+        }
+      } else if (!fullLines || tailStartNew <= fullLines.length) {
+        const tailCount = fullLines ? fullLines.length - tailStartNew + 1 : 0;
+        baseLines.push({
+          type: 'header',
+          content: '@@ End of diff hunks @@',
+          gapInfo: {
+            gapId: 'gap-tail',
+            startOld: tailStartOld,
+            startNew: tailStartNew,
+            endNew: fullLines ? fullLines.length : tailStartNew,
+            count: tailCount,
+            isTail: true
+          }
+        });
+      }
+    }
+
+    // Collapse consecutive unchanged context lines when Collapse Context is enabled
+    const displayLines: DiffLine[] = [];
+    if (!this.collapseContext()) {
+      displayLines.push(...baseLines);
+    } else {
+      const filePath = file?.path ?? '';
+      const activeTarget = this.activeQuestionTarget();
+      const targetLine = this.state.targetDiffLineNumber();
+      let contextBuffer: DiffLine[] = [];
+
+      const flushContext = () => {
+        if (contextBuffer.length === 0) return;
+        const firstLine = contextBuffer[0].newLineNumber ?? contextBuffer[0].oldLineNumber ?? 0;
+        const lastLine = contextBuffer[contextBuffer.length - 1].newLineNumber ?? contextBuffer[contextBuffer.length - 1].oldLineNumber ?? firstLine;
+        const blockId = `ctx-${firstLine}-${lastLine}`;
+
+        if (this.expandedContextBlocks().has(blockId)) {
+          displayLines.push(...contextBuffer);
+        } else {
+          displayLines.push({
+            type: 'collapsed',
+            blockId,
+            content: '',
+            collapsedCount: contextBuffer.length,
+            collapsedStartLine: firstLine,
+            collapsedEndLine: lastLine
+          });
+        }
+        contextBuffer = [];
+      };
+
+      for (const l of baseLines) {
+        if (l.type === 'context') {
+          const ln = l.newLineNumber ?? l.oldLineNumber;
+          const isPinned =
+            (ln !== undefined && targetLine === ln) ||
+            (ln !== undefined && activeTarget?.lineNum === ln && activeTarget?.side === 'new') ||
+            (ln !== undefined && !!filePath && this.hasQuestionOnLine(filePath, ln, 'new'));
+
+          if (isPinned) {
+            flushContext();
+            displayLines.push(l);
+          } else {
+            contextBuffer.push(l);
+          }
+        } else {
+          flushContext();
+          displayLines.push(l);
+        }
+      }
+      flushContext();
+    }
+
+    // Build SplitDiffRows in lockstep with displayLines
+    const splitRows: SplitDiffRow[] = [];
+    for (const l of displayLines) {
+      if (l.type === 'header') {
+        splitRows.push({ isHeader: true, headerContent: l.content, gapInfo: l.gapInfo });
+      } else if (l.type === 'gap-collapse') {
+        splitRows.push({ isGapCollapse: true, gapId: l.gapId, gapCount: l.collapsedCount });
+      } else if (l.type === 'collapsed') {
+        splitRows.push({
+          isCollapsed: true,
+          blockId: l.blockId,
+          collapsedCount: l.collapsedCount,
+          collapsedStartLine: l.collapsedStartLine,
+          collapsedEndLine: l.collapsedEndLine
+        });
+      } else if (l.type === 'add') {
+        splitRows.push({
+          right: { lineNum: l.newLineNumber!, content: l.content, type: 'add' }
+        });
+      } else if (l.type === 'delete') {
+        splitRows.push({
+          left: { lineNum: l.oldLineNumber!, content: l.content, type: 'delete' }
+        });
+      } else {
+        splitRows.push({
+          left: { lineNum: l.oldLineNumber!, content: l.content, type: 'context' },
+          right: { lineNum: l.newLineNumber!, content: l.content, type: 'context' }
+        });
+      }
+    }
+
+    this.diffLines.set(displayLines);
+    this.splitRows.set(splitRows);
+
+    if (file) {
+      void this.applySyntaxHighlighting(displayLines, splitRows, file.path);
+    }
+  }
+
+  private async applySyntaxHighlighting(
+    lines: DiffLine[],
+    rows: SplitDiffRow[],
+    filePath: string
+  ): Promise<void> {
+    const gen = ++this.highlightGeneration;
+    const isDark = this.theme.isDark();
+
+    const newIndices: number[] = [];
+    const newTexts: string[] = [];
+    const delIndices: number[] = [];
+    const delTexts: string[] = [];
+
+    for (let i = 0; i < lines.length; i++) {
+      const l = lines[i];
+      if (l.type === 'add' || l.type === 'context') {
+        newIndices.push(i);
+        newTexts.push(l.content);
+      } else if (l.type === 'delete') {
+        delIndices.push(i);
+        delTexts.push(l.content);
+      }
+    }
+
+    const [highlightedNew, highlightedDel] = await Promise.all([
+      this.syntaxHighlight.highlightLines(newTexts, filePath, isDark),
+      this.syntaxHighlight.highlightLines(delTexts, filePath, isDark)
+    ]);
+
+    if (gen !== this.highlightGeneration) return;
+
+    for (let k = 0; k < newIndices.length; k++) {
+      const idx = newIndices[k];
+      const html = highlightedNew[k];
+      lines[idx].highlightedHtml = html;
+      const r = rows[idx];
+      if (r?.right) r.right.highlightedHtml = html;
+      if (r?.left && r.left.type === 'context') r.left.highlightedHtml = html;
+    }
+
+    for (let k = 0; k < delIndices.length; k++) {
+      const idx = delIndices[k];
+      const html = highlightedDel[k];
+      lines[idx].highlightedHtml = html;
+      const r = rows[idx];
+      if (r?.left && r.left.type === 'delete') r.left.highlightedHtml = html;
+    }
+
+    this.diffLines.set([...lines]);
+    this.splitRows.set([...rows]);
+    this.cdr.markForCheck();
   }
 
   public getFileName(path: string): string {

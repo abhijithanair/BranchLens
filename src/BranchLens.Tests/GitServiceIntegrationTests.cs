@@ -62,13 +62,17 @@ public class GitServiceIntegrationTests : IDisposable
         changedFiles[0].Status.Should().Be(FileChangeType.Added);
         changedFiles[0].LinesAdded.Should().BeGreaterThan(0);
 
-        // 6. Test Uncommitted Working-Tree changes detection
+        // 6. Test Uncommitted Working-Tree changes detection (including nested untracked directory)
         var uncommittedFile = Path.Combine(_testRepoPath, "ActiveAiWork.cs");
         await File.WriteAllTextAsync(uncommittedFile, "// AI coding agent in-flight edit");
 
+        var nestedReactDir = Path.Combine(_testRepoPath, "frontend", "src");
+        Directory.CreateDirectory(nestedReactDir);
+        await File.WriteAllTextAsync(Path.Combine(nestedReactDir, "App.tsx"), "export function App() { return <div />; }");
+
         var status = await _gitService.GetWorkingTreeStatusAsync(_testRepoPath);
         status.IsClean.Should().BeFalse();
-        status.UncommittedCount.Should().Be(1);
+        status.UncommittedCount.Should().Be(2);
 
         var workingTreeFiles = await _gitService.CompareBranchesAsync(
             _testRepoPath,
@@ -78,6 +82,15 @@ public class GitServiceIntegrationTests : IDisposable
         );
 
         workingTreeFiles.Should().Contain(f => f.Path == "ActiveAiWork.cs" && f.IsUncommitted);
+        workingTreeFiles.Should().Contain(f => f.Path == "frontend/src/App.tsx" && f.IsUncommitted);
+
+        var mergeBaseWithUncommitted = await _gitService.CompareBranchesAsync(
+            _testRepoPath,
+            "main",
+            "feature/auth",
+            ComparisonMode.BranchMergeBase
+        );
+        mergeBaseWithUncommitted.Should().Contain(f => f.Path == "frontend/src/App.tsx" && f.IsUncommitted);
     }
 
     public void Dispose()

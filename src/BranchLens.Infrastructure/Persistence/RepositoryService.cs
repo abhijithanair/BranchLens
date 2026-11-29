@@ -189,15 +189,13 @@ public class RepositoryService : IRepositoryService
         {
             string normalizedTest;
             var fullFileName = Path.GetFileName(test.Path);
-            if (fullFileName.EndsWith(".spec.ts", StringComparison.OrdinalIgnoreCase) ||
-                fullFileName.EndsWith(".spec.js", StringComparison.OrdinalIgnoreCase))
+            if (System.Text.RegularExpressions.Regex.IsMatch(fullFileName, @"\.(spec|test)\.(tsx?|jsx?)$", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
             {
-                normalizedTest = fullFileName.Substring(0, fullFileName.Length - 8);
-            }
-            else if (fullFileName.EndsWith(".test.ts", StringComparison.OrdinalIgnoreCase) ||
-                     fullFileName.EndsWith(".test.js", StringComparison.OrdinalIgnoreCase))
-            {
-                normalizedTest = fullFileName.Substring(0, fullFileName.Length - 8);
+                normalizedTest = System.Text.RegularExpressions.Regex.Replace(
+                    fullFileName,
+                    @"\.(spec|test)\.(tsx?|jsx?)$",
+                    "",
+                    System.Text.RegularExpressions.RegexOptions.IgnoreCase);
             }
             else
             {

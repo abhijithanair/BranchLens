@@ -135,13 +135,6 @@ export class CommandPaletteComponent {
         category: 'Workspace',
         icon: `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle></svg>`,
         action: () => { this.state.setWorkspace('graph'); this.close(); }
-      },
-      {
-        id: 'nav-groups',
-        title: 'Go to Change Groups',
-        category: 'Workspace',
-        icon: `<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 2 7 12 12 22 7 12 2"></polygon></svg>`,
-        action: () => { this.state.setWorkspace('groups'); this.close(); }
       }
     ];
 

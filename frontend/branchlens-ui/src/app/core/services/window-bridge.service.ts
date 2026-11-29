@@ -70,6 +70,11 @@ export class WindowBridgeService {
     window.chrome?.webview?.postMessage({ action: 'drag' });
   }
 
+  public openFile(repoPath: string, filePath: string, lineNumber?: number): void {
+    if (!repoPath || !filePath) return;
+    window.chrome?.webview?.postMessage({ action: 'openFile', repoPath, filePath, lineNumber });
+  }
+
   public isDesktop(): boolean {
     return !!window.chrome?.webview;
   }

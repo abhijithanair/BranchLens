@@ -82,22 +82,21 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
                     fileSymbols[file.Path] = parsed.Symbols;
                     file.Symbols = parsed.Symbols;
 
-                    foreach (var aClass in parsed.AngularClasses)
+                    foreach (var rSym in parsed.ReactSymbols)
                     {
                         symbolNodes.Add(new DependencyNode
                         {
-                            Id = $"symbol:{file.Path}#{aClass.Name}",
-                            Label = aClass.Name,
+                            Id = $"symbol:{file.Path}#{rSym.Name}",
+                            Label = rSym.Name,
                             NodeType = GraphNodeType.TypeDefinition,
                             FilePath = file.Path,
                             ParentId = file.Path,
                             ChangeStatus = file.Status,
                             Metadata = new Dictionary<string, string>
                             {
-                                ["Kind"] = aClass.Role.ToString(),
-                                ["Role"] = aClass.Role.ToString(),
-                                ["Extends"] = aClass.ExtendsClass ?? "",
-                                ["Implements"] = string.Join(", ", aClass.ImplementsInterfaces)
+                                ["Kind"] = rSym.Role.ToString(),
+                                ["Role"] = rSym.Role.ToString(),
+                                ["Extends"] = rSym.ExtendsClass ?? ""
                             }
                         });
                     }
@@ -185,12 +184,12 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
             }
         }
 
-        // 3. Resolve TypeScript & Angular Cross-File Relationships
+        // 3. Resolve TypeScript & React Cross-File Relationships
         foreach (var (filePath, parsed) in tsParsed)
         {
             var currentDir = Path.GetDirectoryName(filePath)?.Replace('\\', '/') ?? "";
 
-            // A) ES Module Imports (with relative and path alias support)
+            // A) ES Module Imports (relative, CSS/style modules, and path alias support)
             foreach (var imp in parsed.Imports)
             {
                 var targetPath = ResolveTargetTsOrCompanionFile(currentDir, imp.RawModuleSpecifier, repoPath, changedFiles, includeFullContext);
@@ -204,122 +203,125 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
                         RelationshipType = RelationshipType.IMPORTS,
                         IsDeterministic = true,
                         Confidence = 1.0,
-                        Description = $"{filePath} imports {string.Join(", ", imp.ImportedNames)} from {imp.RawModuleSpecifier}",
-                        Evidence = new SourceEvidence(filePath, imp.LineNumber, imp.CodeSnippet, "TypeScript ES module import statement")
+                        Description = imp.ImportedNames.Count > 0
+                            ? $"{filePath} imports {string.Join(", ", imp.ImportedNames)} from {imp.RawModuleSpecifier}"
+                            : $"{filePath} imports {imp.RawModuleSpecifier}",
+                        Evidence = new SourceEvidence(filePath, imp.LineNumber, imp.CodeSnippet, "ES/TypeScript module import statement")
                     });
                 }
             }
 
-            // B) Angular Component Companion Files (templateUrl, styleUrl, styleUrls)
-            foreach (var aClass in parsed.AngularClasses)
+            // B) React JSX Component Rendering, Custom Hooks, Contexts & Imported Calls
+            foreach (var rSym in parsed.ReactSymbols)
             {
-                if (aClass.ComponentMetadata != null)
+                // Rendered JSX child components (<ChildComponent />)
+                foreach (var child in rSym.RenderedComponents)
                 {
-                    // Template companion
-                    if (!string.IsNullOrEmpty(aClass.ComponentMetadata.TemplateUrl))
-                    {
-                        var tPath = ResolveTargetTsOrCompanionFile(currentDir, aClass.ComponentMetadata.TemplateUrl, repoPath, changedFiles, includeFullContext);
-                        if (!string.IsNullOrEmpty(tPath) && !string.Equals(tPath, filePath, StringComparison.OrdinalIgnoreCase))
-                        {
-                            AddEdge(edges, new DependencyEdge
-                            {
-                                Id = $"edge:ng:{filePath}->{tPath}:TEMPLATE",
-                                SourceId = filePath,
-                                TargetId = tPath,
-                                RelationshipType = RelationshipType.DEPENDS_ON,
-                                IsDeterministic = true,
-                                Confidence = 1.0,
-                                Description = $"{aClass.Name} uses template {aClass.ComponentMetadata.TemplateUrl}",
-                                Evidence = new SourceEvidence(filePath, aClass.LineNumber, $"templateUrl: '{aClass.ComponentMetadata.TemplateUrl}'", $"Angular Component '{aClass.Name}' template companion")
-                            });
-                        }
-                    }
-
-                    // Stylesheet companion
-                    var allStyles = new List<string>(aClass.ComponentMetadata.StyleUrls);
-                    if (!string.IsNullOrEmpty(aClass.ComponentMetadata.StyleUrl)) allStyles.Add(aClass.ComponentMetadata.StyleUrl);
-
-                    foreach (var sUrl in allStyles)
-                    {
-                        var sPath = ResolveTargetTsOrCompanionFile(currentDir, sUrl, repoPath, changedFiles, includeFullContext);
-                        if (!string.IsNullOrEmpty(sPath) && !string.Equals(sPath, filePath, StringComparison.OrdinalIgnoreCase))
-                        {
-                            AddEdge(edges, new DependencyEdge
-                            {
-                                Id = $"edge:ng:{filePath}->{sPath}:STYLE",
-                                SourceId = filePath,
-                                TargetId = sPath,
-                                RelationshipType = RelationshipType.DEPENDS_ON,
-                                IsDeterministic = true,
-                                Confidence = 1.0,
-                                Description = $"{aClass.Name} uses stylesheet {sUrl}",
-                                Evidence = new SourceEvidence(filePath, aClass.LineNumber, $"styleUrl: '{sUrl}'", $"Angular Component '{aClass.Name}' stylesheet companion")
-                            });
-                        }
-                    }
-
-                    // Standalone child component imports
-                    foreach (var childComp in aClass.ComponentMetadata.ImportedComponentNames)
-                    {
-                        var childPath = ResolveAngularClassFile(childComp, tsParsed, repoPath, changedFiles, includeFullContext);
-                        if (!string.IsNullOrEmpty(childPath) && !string.Equals(childPath, filePath, StringComparison.OrdinalIgnoreCase))
-                        {
-                            AddEdge(edges, new DependencyEdge
-                            {
-                                Id = $"edge:ng:{filePath}->{childPath}:COMPONENT",
-                                SourceId = filePath,
-                                TargetId = childPath,
-                                RelationshipType = RelationshipType.CALLS,
-                                IsDeterministic = true,
-                                Confidence = 1.0,
-                                Description = $"{aClass.Name} imports child component {childComp}",
-                                Evidence = new SourceEvidence(filePath, aClass.LineNumber, $"imports: [{childComp}]", $"Component imports child component '{childComp}' in standalone imports")
-                            });
-                        }
-                    }
-                }
-
-                // C) Angular Injected Services (inject(...) and constructor DI)
-                foreach (var serviceName in aClass.InjectedServiceNames)
-                {
-                    var servicePath = ResolveAngularClassFile(serviceName, tsParsed, repoPath, changedFiles, includeFullContext);
-                    if (!string.IsNullOrEmpty(servicePath) && !string.Equals(servicePath, filePath, StringComparison.OrdinalIgnoreCase))
+                    var childPath = ResolveReactSymbolFile(child.Name, parsed, tsParsed, repoPath, changedFiles, includeFullContext);
+                    if (!string.IsNullOrEmpty(childPath) && !string.Equals(childPath, filePath, StringComparison.OrdinalIgnoreCase))
                     {
                         AddEdge(edges, new DependencyEdge
                         {
-                            Id = $"edge:ng:{filePath}->{servicePath}:DI",
+                            Id = $"edge:react:{filePath}->{childPath}:CALLS",
                             SourceId = filePath,
-                            TargetId = servicePath,
+                            TargetId = childPath,
+                            RelationshipType = RelationshipType.CALLS,
+                            IsDeterministic = true,
+                            Confidence = 1.0,
+                            Description = $"{rSym.Name} renders component <{child.Name} />",
+                            Evidence = new SourceEvidence(filePath, child.LineNumber, child.CodeSnippet, $"React JSX: '{rSym.Name}' renders child component '<{child.Name} />'")
+                        });
+                    }
+                }
+
+                // Custom Hooks (useOrders(), useAuth())
+                foreach (var hook in rSym.UsedHooks)
+                {
+                    var hookPath = ResolveReactSymbolFile(hook.Name, parsed, tsParsed, repoPath, changedFiles, includeFullContext);
+                    if (!string.IsNullOrEmpty(hookPath) && !string.Equals(hookPath, filePath, StringComparison.OrdinalIgnoreCase))
+                    {
+                        AddEdge(edges, new DependencyEdge
+                        {
+                            Id = $"edge:react:{filePath}->{hookPath}:HOOK",
+                            SourceId = filePath,
+                            TargetId = hookPath,
                             RelationshipType = RelationshipType.DEPENDS_ON,
                             IsDeterministic = true,
                             Confidence = 1.0,
-                            Description = $"{aClass.Name} injects service {serviceName}",
-                            Evidence = new SourceEvidence(filePath, aClass.LineNumber, $"inject({serviceName})", $"Angular DI: Injected service '{serviceName}'")
+                            Description = $"{rSym.Name} uses hook {hook.Name}()",
+                            Evidence = new SourceEvidence(filePath, hook.LineNumber, hook.CodeSnippet, $"React Hook: '{rSym.Name}' invokes custom hook '{hook.Name}()'")
+                        });
+                    }
+                }
+
+                // React Context consumption (useContext(AuthContext))
+                foreach (var ctx in rSym.UsedContexts)
+                {
+                    var ctxPath = ResolveReactSymbolFile(ctx.Name, parsed, tsParsed, repoPath, changedFiles, includeFullContext);
+                    if (!string.IsNullOrEmpty(ctxPath) && !string.Equals(ctxPath, filePath, StringComparison.OrdinalIgnoreCase))
+                    {
+                        AddEdge(edges, new DependencyEdge
+                        {
+                            Id = $"edge:react:{filePath}->{ctxPath}:CONTEXT",
+                            SourceId = filePath,
+                            TargetId = ctxPath,
+                            RelationshipType = RelationshipType.DEPENDS_ON,
+                            IsDeterministic = true,
+                            Confidence = 1.0,
+                            Description = $"{rSym.Name} consumes context {ctx.Name}",
+                            Evidence = new SourceEvidence(filePath, ctx.LineNumber, ctx.CodeSnippet, $"React Context: '{rSym.Name}' consumes '{ctx.Name}' via useContext")
+                        });
+                    }
+                }
+
+                // Imported services / API clients called inside components or hooks
+                foreach (var inv in rSym.InvokedImports)
+                {
+                    var invPath = ResolveReactSymbolFile(inv.Name, parsed, tsParsed, repoPath, changedFiles, includeFullContext);
+                    if (!string.IsNullOrEmpty(invPath) && !string.Equals(invPath, filePath, StringComparison.OrdinalIgnoreCase))
+                    {
+                        AddEdge(edges, new DependencyEdge
+                        {
+                            Id = $"edge:react:{filePath}->{invPath}:CALLS",
+                            SourceId = filePath,
+                            TargetId = invPath,
+                            RelationshipType = RelationshipType.CALLS,
+                            IsDeterministic = true,
+                            Confidence = 1.0,
+                            Description = $"{rSym.Name} invokes {inv.Name}",
+                            Evidence = new SourceEvidence(filePath, inv.LineNumber, inv.CodeSnippet, $"React '{rSym.Name}' invokes imported '{inv.Name}'")
                         });
                     }
                 }
             }
 
-            // D) Angular Routes (path -> component)
-            foreach (var route in parsed.AngularRoutes)
+            // C) React Router Routes (path -> component / lazy module)
+            foreach (var route in parsed.ReactRoutes)
             {
+                string? compPath = null;
                 if (!string.IsNullOrEmpty(route.ComponentName))
                 {
-                    var compPath = ResolveAngularClassFile(route.ComponentName, tsParsed, repoPath, changedFiles, includeFullContext);
-                    if (!string.IsNullOrEmpty(compPath) && !string.Equals(compPath, filePath, StringComparison.OrdinalIgnoreCase))
+                    compPath = ResolveReactSymbolFile(route.ComponentName, parsed, tsParsed, repoPath, changedFiles, includeFullContext);
+                }
+                else if (!string.IsNullOrEmpty(route.LazyModule))
+                {
+                    compPath = ResolveTargetTsOrCompanionFile(currentDir, route.LazyModule, repoPath, changedFiles, includeFullContext);
+                }
+
+                if (!string.IsNullOrEmpty(compPath) && !string.Equals(compPath, filePath, StringComparison.OrdinalIgnoreCase))
+                {
+                    var label = route.ComponentName ?? route.LazyModule ?? route.Path;
+                    AddEdge(edges, new DependencyEdge
                     {
-                        AddEdge(edges, new DependencyEdge
-                        {
-                            Id = $"edge:ng:{filePath}->{compPath}:ROUTE",
-                            SourceId = filePath,
-                            TargetId = compPath,
-                            RelationshipType = RelationshipType.CALLS,
-                            IsDeterministic = true,
-                            Confidence = 1.0,
-                            Description = $"Route '/{route.Path}' loads component {route.ComponentName}",
-                            Evidence = new SourceEvidence(filePath, route.LineNumber, route.CodeSnippet, $"Angular route definition loads '{route.ComponentName}'")
-                        });
-                    }
+                        Id = $"edge:react:{filePath}->{compPath}:ROUTE",
+                        SourceId = filePath,
+                        TargetId = compPath,
+                        RelationshipType = RelationshipType.CALLS,
+                        IsDeterministic = true,
+                        Confidence = 1.0,
+                        Description = $"Route '/{route.Path.TrimStart('/')}' renders {label}",
+                        Evidence = new SourceEvidence(filePath, route.LineNumber, route.CodeSnippet, $"React Router route '/{route.Path.TrimStart('/')}' renders '{label}'")
+                    });
                 }
             }
         }
@@ -402,7 +404,7 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
             }
         }
 
-        // 4B. Angular Component Actions, Services & Routes Endpoints
+        // 4B. React Route Map, Components, Custom Hooks & API Calls
         foreach (var (filePath, parsed) in tsParsed)
         {
             foreach (var ep in parsed.Endpoints)
@@ -410,65 +412,86 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
                 // Resolve direct step file paths
                 foreach (var step in ep.DownstreamCalls)
                 {
-                    var targetPath = ResolveAngularClassFile(step.TargetTypeName, tsParsed, repoPath, changedFiles, includeFullContext);
+                    var targetPath = ResolveReactSymbolFile(step.TargetTypeName, parsed, tsParsed, repoPath, changedFiles, includeFullContext);
                     if (!string.IsNullOrEmpty(targetPath))
                     {
                         step.TargetFilePath = targetPath;
                     }
                 }
 
-                // Expand Tier 2 downstream dependencies in Angular
+                // Expand Tier 2 downstream dependencies in React (Route -> Component -> Hook/Context/HTTP)
                 var directTargetTypes = ep.DownstreamCalls.Select(s => s.TargetTypeName).ToHashSet(StringComparer.OrdinalIgnoreCase);
                 var tier2Steps = new List<ApiCallStep>();
 
                 foreach (var directType in directTargetTypes)
                 {
-                    var targetClass = tsParsed.Values
-                        .SelectMany(p => p.AngularClasses)
+                    var targetSym = tsParsed.Values
+                        .SelectMany(p => p.ReactSymbols)
                         .FirstOrDefault(c => string.Equals(c.Name, directType, StringComparison.OrdinalIgnoreCase));
 
-                    if (targetClass != null)
+                    if (targetSym != null)
                     {
-                        // Check if this service/component injects other services
-                        foreach (var sName in targetClass.InjectedServiceNames)
-                        {
-                            if (IsBuiltInType(sName) || CSharpSyntaxTreeAnalyzer.IsBuiltInType(sName)) continue;
+                        var targetSymParsed = tsParsed.Values.FirstOrDefault(p => p.ReactSymbols.Contains(targetSym));
 
-                            if (!directTargetTypes.Contains(sName) && !string.Equals(sName, ep.ControllerName, StringComparison.OrdinalIgnoreCase))
+                        // Downstream custom hooks
+                        foreach (var hook in targetSym.UsedHooks)
+                        {
+                            if (IsBuiltInType(hook.Name) || CSharpSyntaxTreeAnalyzer.IsBuiltInType(hook.Name)) continue;
+                            if (!directTargetTypes.Contains(hook.Name) && !string.Equals(hook.Name, ep.ControllerName, StringComparison.OrdinalIgnoreCase))
                             {
-                                var sPath = ResolveAngularClassFile(sName, tsParsed, repoPath, changedFiles, includeFullContext);
-                                if (string.IsNullOrEmpty(sPath)) continue;
+                                var hPath = ResolveReactSymbolFile(hook.Name, targetSymParsed, tsParsed, repoPath, changedFiles, includeFullContext);
+                                if (string.IsNullOrEmpty(hPath)) continue;
 
                                 tier2Steps.Add(new ApiCallStep
                                 {
-                                    TargetTypeName = sName,
-                                    TargetFilePath = sPath,
-                                    MemberName = "inject",
-                                    LineNumber = targetClass.LineNumber,
-                                    CodeSnippet = $"inject({sName})",
-                                    Reason = $"{targetClass.Name} injects downstream service '{sName}'",
+                                    TargetTypeName = hook.Name,
+                                    TargetFilePath = hPath,
+                                    MemberName = "hook",
+                                    LineNumber = hook.LineNumber,
+                                    CodeSnippet = hook.CodeSnippet,
+                                    Reason = $"{targetSym.Name} invokes custom hook {hook.Name}()",
                                     StepOrder = 2,
-                                    StepRole = "Service"
+                                    StepRole = "Hook"
                                 });
                             }
                         }
 
-                        // Check if this service makes HTTP backend calls
-                        foreach (var m in targetClass.Methods)
+                        // Downstream contexts
+                        foreach (var ctx in targetSym.UsedContexts)
                         {
-                            foreach (var hc in m.HttpCalls)
+                            if (IsBuiltInType(ctx.Name)) continue;
+                            if (!directTargetTypes.Contains(ctx.Name) && !string.Equals(ctx.Name, ep.ControllerName, StringComparison.OrdinalIgnoreCase))
                             {
+                                var cPath = ResolveReactSymbolFile(ctx.Name, targetSymParsed, tsParsed, repoPath, changedFiles, includeFullContext);
+                                if (string.IsNullOrEmpty(cPath)) continue;
+
                                 tier2Steps.Add(new ApiCallStep
                                 {
-                                    TargetTypeName = "HttpClient",
-                                    MemberName = hc.Method,
-                                    LineNumber = hc.LineNumber,
-                                    CodeSnippet = hc.CodeSnippet,
-                                    Reason = $"{targetClass.Name}.{m.Name}() sends HTTP {hc.Method} to '{hc.Url}'",
+                                    TargetTypeName = ctx.Name,
+                                    TargetFilePath = cPath,
+                                    MemberName = "useContext",
+                                    LineNumber = ctx.LineNumber,
+                                    CodeSnippet = ctx.CodeSnippet,
+                                    Reason = $"{targetSym.Name} consumes React Context '{ctx.Name}'",
                                     StepOrder = 2,
-                                    StepRole = "Gateway / Client"
+                                    StepRole = "Context"
                                 });
                             }
+                        }
+
+                        // Downstream HTTP calls (fetch / axios)
+                        foreach (var hc in targetSym.HttpCalls)
+                        {
+                            tier2Steps.Add(new ApiCallStep
+                            {
+                                TargetTypeName = "Fetch / HTTP",
+                                MemberName = hc.Method,
+                                LineNumber = hc.LineNumber,
+                                CodeSnippet = hc.CodeSnippet,
+                                Reason = $"{targetSym.Name} sends HTTP {hc.Method} to '{hc.Url}'",
+                                StepOrder = 2,
+                                StepRole = "Gateway / Client"
+                            });
                         }
                     }
                 }
@@ -591,38 +614,26 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
         if (string.IsNullOrWhiteSpace(specifier)) return null;
 
         var clean = specifier.Trim('\'', '"', ' ');
+        var tsExtensions = new[] { "", ".tsx", ".ts", ".jsx", ".js", "/index.tsx", "/index.ts", "/index.jsx", "/index.js" };
 
         // 1. Relative path resolution (./ or ../)
         if (clean.StartsWith('.'))
         {
             var resolved = NormalizeRelativePath(currentDir, clean).Replace('\\', '/');
 
-            // Match against changed files
             var match = changedFiles.FirstOrDefault(f =>
             {
                 var p = f.Path.Replace('\\', '/');
-                return p.Equals(resolved, StringComparison.OrdinalIgnoreCase) ||
-                       p.Equals(resolved + ".ts", StringComparison.OrdinalIgnoreCase) ||
-                       p.Equals(resolved + ".tsx", StringComparison.OrdinalIgnoreCase) ||
-                       p.Equals(resolved + "/index.ts", StringComparison.OrdinalIgnoreCase) ||
-                       p.StartsWith(resolved + ".", StringComparison.OrdinalIgnoreCase);
+                return tsExtensions.Any(ext => p.Equals(resolved + ext, StringComparison.OrdinalIgnoreCase));
             });
 
             if (match != null) return match.Path;
 
-            // Match on disk in repository
             if (Directory.Exists(repoPath))
             {
-                var candidatePaths = new[]
+                foreach (var ext in tsExtensions)
                 {
-                    Path.Combine(repoPath, resolved),
-                    Path.Combine(repoPath, resolved + ".ts"),
-                    Path.Combine(repoPath, resolved + ".tsx"),
-                    Path.Combine(repoPath, resolved, "index.ts")
-                };
-
-                foreach (var cand in candidatePaths)
-                {
+                    var cand = Path.Combine(repoPath, resolved.TrimEnd('/') + ext);
                     if (File.Exists(cand))
                     {
                         return Path.GetRelativePath(repoPath, cand).Replace('\\', '/');
@@ -630,15 +641,22 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
                 }
             }
         }
-        else
+        else if (clean.StartsWith("@/") || clean.StartsWith("~/") || (clean.StartsWith('@') && clean.Contains('/') && !clean.StartsWith("@types/")))
         {
-            // 2. TypeScript Path Alias (e.g. @app/core/services/state.service)
-            var specifierClean = clean.TrimStart('@');
-            var slashIdx = specifierClean.IndexOf('/');
-            var subPath = slashIdx >= 0 ? specifierClean.Substring(slashIdx + 1) : specifierClean;
+            // 2. React / TypeScript Path Alias (e.g. @/components/OrderList, ~/hooks/useOrders, @app/...)
+            var subPath = clean.StartsWith("@/") || clean.StartsWith("~/")
+                ? clean.Substring(2)
+                : clean.Substring(clean.IndexOf('/') + 1);
+
+            if (string.IsNullOrWhiteSpace(subPath)) return null;
 
             var match = changedFiles.FirstOrDefault(f =>
-                f.Path.Replace('\\', '/').Contains(subPath, StringComparison.OrdinalIgnoreCase));
+            {
+                var p = f.Path.Replace('\\', '/');
+                return tsExtensions.Any(ext =>
+                    p.Equals(subPath + ext, StringComparison.OrdinalIgnoreCase) ||
+                    p.EndsWith("/" + subPath + ext, StringComparison.OrdinalIgnoreCase));
+            });
 
             if (match != null) return match.Path;
 
@@ -646,15 +664,26 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
             {
                 try
                 {
-                    var fileName = Path.GetFileName(subPath);
-                    if (!fileName.EndsWith(".ts")) fileName += ".ts";
+                    var baseName = Path.GetFileName(subPath);
+                    var candidateNames = Path.HasExtension(baseName)
+                        ? new[] { baseName }
+                        : new[] { baseName + ".tsx", baseName + ".ts", baseName + ".jsx", baseName + ".js" };
 
-                    var found = Directory.GetFiles(repoPath, fileName, SearchOption.AllDirectories)
-                        .FirstOrDefault(c => !c.Contains("\\node_modules\\") && !c.Contains("/node_modules/") && !c.Contains("\\.git\\"));
-
-                    if (found != null)
+                    foreach (var fileName in candidateNames)
                     {
-                        return Path.GetRelativePath(repoPath, found).Replace('\\', '/');
+                        var found = Directory.GetFiles(repoPath, fileName, SearchOption.AllDirectories)
+                            .FirstOrDefault(c =>
+                            {
+                                var norm = c.Replace('\\', '/');
+                                return !norm.Contains("/node_modules/") && !norm.Contains("/.git/") && !norm.Contains("/dist/") &&
+                                       (norm.EndsWith("/" + subPath + Path.GetExtension(fileName), StringComparison.OrdinalIgnoreCase) ||
+                                        norm.EndsWith("/" + subPath, StringComparison.OrdinalIgnoreCase));
+                            });
+
+                        if (found != null)
+                        {
+                            return Path.GetRelativePath(repoPath, found).Replace('\\', '/');
+                        }
                     }
                 }
                 catch { }
@@ -664,51 +693,73 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
         return null;
     }
 
-    private static string? ResolveAngularClassFile(
-        string className,
+    private static string? ResolveReactSymbolFile(
+        string symbolName,
+        TypeScriptParsedFile? sourceParsed,
         Dictionary<string, TypeScriptParsedFile> tsParsed,
         string repoPath,
         IReadOnlyList<ChangedFile> changedFiles,
         bool includeFullContext)
     {
-        if (string.IsNullOrWhiteSpace(className) || IsBuiltInType(className)) return null;
+        if (string.IsNullOrWhiteSpace(symbolName) || IsBuiltInType(symbolName)) return null;
 
-        // 1. Check in already parsed TypeScript files
+        // 1. Prefer explicit ES import from the source file
+        if (sourceParsed != null)
+        {
+            var matchingImport = sourceParsed.Imports.FirstOrDefault(imp =>
+                imp.ImportedNames.Contains(symbolName, StringComparer.Ordinal));
+            if (matchingImport != null)
+            {
+                var sourceDir = Path.GetDirectoryName(sourceParsed.FilePath)?.Replace('\\', '/') ?? "";
+                var importedPath = ResolveTargetTsOrCompanionFile(sourceDir, matchingImport.RawModuleSpecifier, repoPath, changedFiles, includeFullContext);
+                if (!string.IsNullOrEmpty(importedPath))
+                {
+                    return importedPath;
+                }
+            }
+        }
+
+        // 2. Check in already parsed TypeScript / React files
         var directMatch = tsParsed.FirstOrDefault(kvp =>
-            kvp.Value.ExportedSymbols.Contains(className) ||
-            kvp.Value.AngularClasses.Any(c => string.Equals(c.Name, className, StringComparison.OrdinalIgnoreCase)));
+            kvp.Value.ExportedSymbols.Contains(symbolName) ||
+            kvp.Value.ReactSymbols.Any(c => string.Equals(c.Name, symbolName, StringComparison.OrdinalIgnoreCase)));
 
         if (!string.IsNullOrEmpty(directMatch.Key))
         {
             return directMatch.Key;
         }
 
-        // 2. Check in changed files by name convention (e.g. OrderService -> order.service.ts)
+        // 3. Check in changed files by name convention (e.g. OrderList -> OrderList.tsx / order-list.tsx)
         var matchedFile = changedFiles.FirstOrDefault(f =>
         {
-            var fn = Path.GetFileNameWithoutExtension(f.Path).Replace(".", "");
-            return fn.Equals(className, StringComparison.OrdinalIgnoreCase);
+            var fn = Path.GetFileNameWithoutExtension(f.Path).Replace("-", "").Replace("_", "").Replace(".", "");
+            return fn.Equals(symbolName, StringComparison.OrdinalIgnoreCase);
         });
 
         if (matchedFile != null) return matchedFile.Path;
 
-        // 3. Search disk for matching typescript file ONLY when full context is requested
+        // 4. Search disk for matching React/TypeScript/JS file ONLY when full context is requested
         if (includeFullContext && Directory.Exists(repoPath))
         {
             try
             {
-                var files = Directory.GetFiles(repoPath, "*.ts", SearchOption.AllDirectories);
-                foreach (var f in files)
+                var patterns = new[] { "*.tsx", "*.ts", "*.jsx", "*.js" };
+                foreach (var pattern in patterns)
                 {
-                    if (f.Contains("\\node_modules\\") || f.Contains("/node_modules/") || f.Contains("\\dist\\") || f.Contains("\\.git\\"))
+                    var files = Directory.GetFiles(repoPath, pattern, SearchOption.AllDirectories);
+                    foreach (var f in files)
                     {
-                        continue;
-                    }
+                        var norm = f.Replace('\\', '/');
+                        if (norm.Contains("/node_modules/") || norm.Contains("/dist/") || norm.Contains("/build/") || norm.Contains("/.git/"))
+                        {
+                            continue;
+                        }
 
-                    var fn = Path.GetFileNameWithoutExtension(f).Replace(".", "");
-                    if (fn.Equals(className, StringComparison.OrdinalIgnoreCase))
-                    {
-                        return Path.GetRelativePath(repoPath, f).Replace('\\', '/');
+                        var fn = Path.GetFileNameWithoutExtension(f).Replace("-", "").Replace("_", "").Replace(".", "");
+                        if (fn.Equals(symbolName, StringComparison.OrdinalIgnoreCase))
+                        {
+                            return Path.GetRelativePath(repoPath, f).Replace('\\', '/');
+                        }
                     }
                 }
             }
@@ -720,9 +771,8 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
 
     private static bool IsBuiltInType(string name)
     {
-        return name is "string" or "number" or "boolean" or "any" or "void" or "unknown"
-            or "never" or "object" or "Function" or "Array" or "Date" or "RegExp" or "Promise"
-            or "Observable" or "Subject" or "BehaviorSubject" or "ElementRef" or "ChangeDetectorRef"
-            or "Renderer2" or "Router" or "ActivatedRoute" or "HttpClient" or "FormBuilder" or "CommonModule" or "FormsModule";
+        return TypeScriptSyntaxAnalyzer.IsBuiltInReactSymbol(name) ||
+               TypeScriptSyntaxAnalyzer.IsBuiltInReactHook(name) ||
+               name is "Fetch / HTTP" or "fetch" or "axios";
     }
 }

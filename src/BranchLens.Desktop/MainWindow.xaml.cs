@@ -156,6 +156,31 @@ public partial class MainWindow : Window
                             WebViewControl.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(response));
                         }
                         break;
+
+                    case "openFile":
+                        if (root.TryGetProperty("repoPath", out var repoProp) &&
+                            root.TryGetProperty("filePath", out var fileProp))
+                        {
+                            var rawRepo = repoProp.GetString();
+                            var rawFile = fileProp.GetString();
+                            int? lineNumber = root.TryGetProperty("lineNumber", out var lineProp) && lineProp.TryGetInt32(out var ln) && ln > 0
+                                ? ln
+                                : null;
+
+                            if (!string.IsNullOrWhiteSpace(rawRepo) && !string.IsNullOrWhiteSpace(rawFile))
+                            {
+                                var repoRoot = Path.GetFullPath(rawRepo).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                                var relPath = rawFile.Replace('/', Path.DirectorySeparatorChar);
+                                var targetPath = Path.GetFullPath(Path.Combine(repoRoot, relPath));
+                                var prefix = repoRoot + Path.DirectorySeparatorChar;
+
+                                if (targetPath.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && File.Exists(targetPath))
+                                {
+                                    OpenInVsCode(targetPath, lineNumber);
+                                }
+                            }
+                        }
+                        break;
                 }
             });
         }
@@ -163,6 +188,47 @@ public partial class MainWindow : Window
         {
             System.Diagnostics.Debug.WriteLine($"Error processing WebMessage: {ex.Message}");
         }
+    }
+
+    private static void OpenInVsCode(string targetPath, int? lineNumber)
+    {
+        var gotoTarget = lineNumber.HasValue && lineNumber.Value > 0
+            ? $"{targetPath}:{lineNumber.Value}"
+            : targetPath;
+
+        var candidates = new[]
+        {
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Microsoft VS Code", "Code.exe"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Microsoft VS Code", "Code.exe"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Microsoft VS Code", "Code.exe")
+        };
+
+        var vsCodeExe = candidates.FirstOrDefault(File.Exists);
+        if (!string.IsNullOrEmpty(vsCodeExe))
+        {
+            var psi = new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = vsCodeExe,
+                UseShellExecute = false
+            };
+            psi.ArgumentList.Add("--goto");
+            psi.ArgumentList.Add(gotoTarget);
+            System.Diagnostics.Process.Start(psi);
+            return;
+        }
+
+        // Fallback to `code` CLI in PATH
+        var fallbackPsi = new System.Diagnostics.ProcessStartInfo
+        {
+            FileName = "cmd.exe",
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
+        fallbackPsi.ArgumentList.Add("/c");
+        fallbackPsi.ArgumentList.Add("code");
+        fallbackPsi.ArgumentList.Add("--goto");
+        fallbackPsi.ArgumentList.Add(gotoTarget);
+        System.Diagnostics.Process.Start(fallbackPsi);
     }
 
     private static int GetFreePort()

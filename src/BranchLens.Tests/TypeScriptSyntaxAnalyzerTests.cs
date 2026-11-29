@@ -7,132 +7,150 @@ namespace BranchLens.Tests;
 public class TypeScriptSyntaxAnalyzerTests
 {
     [Fact]
-    public void ShouldExtractAngularComponentWithInjectAndConstructorDependencies()
+    public void ShouldExtractReactFunctionalComponentWithJsxChildrenHooksAndContext()
     {
         var code = """
-        import { Component, inject } from '@angular/core';
-        import { CommonModule } from '@angular/common';
-        import { Router } from '@angular/router';
-        import { OrderService } from '../services/order.service';
-        import { OrderItemComponent } from './order-item.component';
+        import React, { useContext, useState } from 'react';
+        import { useOrders } from '../hooks/useOrders';
+        import { AuthContext } from '../context/AuthContext';
+        import { OrderItem } from './OrderItem';
+        import './OrderList.module.css';
 
-        @Component({
-          selector: 'app-order-list',
-          standalone: true,
-          imports: [CommonModule, OrderItemComponent],
-          templateUrl: './order-list.component.html',
-          styleUrls: ['./order-list.component.scss']
-        })
-        export class OrderListComponent {
-          private orderService = inject(OrderService);
-
-          constructor(private router: Router) {}
-
-          loadOrders() {
-            this.orderService.fetchOrders();
-          }
-
-          viewDetails(id: string) {
-            this.router.navigate(['/orders', id]);
-          }
+        export interface OrderListProps {
+          customerId: string;
         }
+
+        export const OrderList: React.FC<OrderListProps> = ({ customerId }) => {
+          const { user } = useContext(AuthContext);
+          const { orders, loading } = useOrders(customerId);
+          const [selectedId, setSelectedId] = useState<string | null>(null);
+
+          if (loading) return <div>Loading...</div>;
+
+          return (
+            <section className="order-list">
+              {orders.map(order => (
+                <OrderItem key={order.id} order={order} onSelect={() => setSelectedId(order.id)} />
+              ))}
+            </section>
+          );
+        };
         """;
 
         var analyzer = new TypeScriptSyntaxAnalyzer();
-        var parsed = analyzer.Parse("src/app/orders/order-list.component.ts", code);
+        var parsed = analyzer.Parse("src/components/OrderList.tsx", code);
 
-        parsed.AngularClasses.Should().HaveCount(1);
-        var comp = parsed.AngularClasses[0];
-        comp.Name.Should().Be("OrderListComponent");
-        comp.Role.Should().Be(AngularRole.Component);
-        comp.ComponentMetadata.Should().NotBeNull();
-        comp.ComponentMetadata!.Selector.Should().Be("app-order-list");
-        comp.ComponentMetadata.TemplateUrl.Should().Be("./order-list.component.html");
-        comp.ComponentMetadata.StyleUrls.Should().Contain("./order-list.component.scss");
-        comp.ComponentMetadata.IsStandalone.Should().BeTrue();
-        comp.ComponentMetadata.ImportedComponentNames.Should().Contain("OrderItemComponent");
+        parsed.Imports.Should().Contain(i => i.RawModuleSpecifier == "../hooks/useOrders" && i.ImportedNames.Contains("useOrders"));
+        parsed.Imports.Should().Contain(i => i.RawModuleSpecifier == "./OrderList.module.css");
 
-        // Dependencies
-        comp.InjectedServiceNames.Should().Contain("OrderService");
-        comp.InjectedServiceNames.Should().Contain("Router");
+        parsed.ReactSymbols.Should().ContainSingle(s => s.Name == "OrderList");
+        var comp = parsed.ReactSymbols.First(s => s.Name == "OrderList");
+        comp.Role.Should().Be(ReactRole.Component);
+        comp.RenderedComponents.Should().Contain(c => c.Name == "OrderItem");
+        comp.UsedHooks.Should().Contain(h => h.Name == "useOrders");
+        comp.UsedContexts.Should().Contain(c => c.Name == "AuthContext");
 
-        // Methods & calls
-        comp.Methods.Should().Contain(m => m.Name == "loadOrders");
-        var loadMethod = comp.Methods.First(m => m.Name == "loadOrders");
-        loadMethod.InvokedServiceNames.Should().Contain("OrderService");
-
-        // Endpoints extracted for Route Map
-        parsed.Endpoints.Should().NotBeEmpty();
-        parsed.Endpoints.Should().Contain(e => e.ControllerName == "OrderListComponent" && e.ActionName == "loadOrders");
+        parsed.Endpoints.Should().Contain(e => e.ControllerName == "OrderList");
     }
 
     [Fact]
-    public void ShouldExtractAngularRoutesAndHttpClientCalls()
+    public void ShouldExtractReactCustomHookWithFetchAndAxiosCalls()
     {
-        var serviceCode = """
-        import { Injectable, inject } from '@angular/core';
-        import { HttpClient } from '@angular/common/http';
-        import { Observable } from 'rxjs';
+        var hookCode = """
+        import { useState, useEffect } from 'react';
+        import axios from 'axios';
 
         export interface Order {
           id: string;
           total: number;
         }
 
-        @Injectable({
-          providedIn: 'root'
-        })
-        export class OrderService {
-          private http = inject(HttpClient);
+        export function useOrders(customerId: string) {
+          const [orders, setOrders] = useState<Order[]>([]);
 
-          getOrders(): Observable<Order[]> {
-            return this.http.get<Order[]>('/api/v1/orders');
-          }
+          useEffect(() => {
+            fetch(`/api/v1/orders?customer=${customerId}`)
+              .then(r => r.json())
+              .then(setOrders);
+          }, [customerId]);
 
-          createOrder(order: Order): Observable<Order> {
-            return this.http.post<Order>('/api/v1/orders', order);
-          }
+          const createOrder = async (order: Order) => {
+            return axios.post('/api/v1/orders', order);
+          };
+
+          return { orders, createOrder };
         }
         """;
 
         var analyzer = new TypeScriptSyntaxAnalyzer();
-        var parsed = analyzer.Parse("src/app/services/order.service.ts", serviceCode);
+        var parsed = analyzer.Parse("src/hooks/useOrders.ts", hookCode);
 
-        parsed.AngularClasses.Should().HaveCount(1);
-        var svc = parsed.AngularClasses[0];
-        svc.Name.Should().Be("OrderService");
-        svc.Role.Should().Be(AngularRole.Service);
-        svc.InjectedServiceNames.Should().Contain("HttpClient");
+        parsed.ReactSymbols.Should().ContainSingle(s => s.Name == "useOrders");
+        var hook = parsed.ReactSymbols.First(s => s.Name == "useOrders");
+        hook.Role.Should().Be(ReactRole.Hook);
+        hook.HttpCalls.Should().HaveCount(2);
+        hook.HttpCalls.Should().Contain(c => c.Method == "GET" && c.Url.StartsWith("/api/v1/orders"));
+        hook.HttpCalls.Should().Contain(c => c.Method == "POST" && c.Url == "/api/v1/orders");
 
-        // Endpoints generated for route map
-        parsed.Endpoints.Should().HaveCount(2);
-        parsed.Endpoints.Should().Contain(e => e.HttpVerb == "GET" && e.RouteTemplate == "/api/v1/orders");
-        parsed.Endpoints.Should().Contain(e => e.HttpVerb == "POST" && e.RouteTemplate == "/api/v1/orders");
+        parsed.Endpoints.Should().Contain(e => e.ControllerName == "useOrders" && e.RouteTemplate.StartsWith("/api/v1/orders"));
     }
 
     [Fact]
-    public void ShouldExtractAngularRoutesFile()
+    public void ShouldExtractReactRouterJsxAndObjectRoutes()
     {
-        var routesCode = """
-        import { Routes } from '@angular/router';
-        import { OrderListComponent } from './orders/order-list.component';
-        import { OrderDetailsComponent } from './orders/order-details.component';
+        var routerCode = """
+        import React from 'react';
+        import { Routes, Route } from 'react-router-dom';
+        import OrderList from './pages/OrderList';
+        import OrderDetails from './pages/OrderDetails';
 
-        export const routes: Routes = [
-          { path: 'orders', component: OrderListComponent },
-          { path: 'orders/:id', component: OrderDetailsComponent }
-        ];
+        export function AppRoutes() {
+          return (
+            <Routes>
+              <Route path="/orders" element={<OrderList />} />
+              <Route path="/orders/:id" element={<OrderDetails />} />
+            </Routes>
+          );
+        }
         """;
 
         var analyzer = new TypeScriptSyntaxAnalyzer();
-        var parsed = analyzer.Parse("src/app/app.routes.ts", routesCode);
+        var parsed = analyzer.Parse("src/AppRoutes.tsx", routerCode);
 
-        parsed.AngularRoutes.Should().HaveCount(2);
-        parsed.AngularRoutes.Should().Contain(r => r.Path == "orders" && r.ComponentName == "OrderListComponent");
-        parsed.AngularRoutes.Should().Contain(r => r.Path == "orders/:id" && r.ComponentName == "OrderDetailsComponent");
+        parsed.ReactRoutes.Should().HaveCount(2);
+        parsed.ReactRoutes.Should().Contain(r => r.Path == "/orders" && r.ComponentName == "OrderList");
+        parsed.ReactRoutes.Should().Contain(r => r.Path == "/orders/:id" && r.ComponentName == "OrderDetails");
 
-        parsed.Endpoints.Should().HaveCount(2);
-        parsed.Endpoints.Should().Contain(e => e.HttpVerb == "PAGE" && e.RouteTemplate == "/orders" && e.ControllerName == "OrderListComponent");
-        parsed.Endpoints.Should().Contain(e => e.HttpVerb == "PAGE" && e.RouteTemplate == "/orders/:id" && e.ControllerName == "OrderDetailsComponent");
+        parsed.Endpoints.Should().Contain(e => e.HttpVerb == "PAGE" && e.RouteTemplate == "/orders" && e.ControllerName == "OrderList");
+        parsed.Endpoints.Should().Contain(e => e.HttpVerb == "PAGE" && e.RouteTemplate == "/orders/:id" && e.ControllerName == "OrderDetails");
+    }
+
+    [Fact]
+    public void ShouldExtractArrowImplicitReturnComponentAndCreateContext()
+    {
+        var code = """
+        import React, { createContext } from 'react';
+        import { Badge } from './Badge';
+
+        export const ThemeContext = createContext('dark');
+
+        const StatusCard = ({ title }: { title: string }) => (
+          <div>
+            <Badge label={title} />
+          </div>
+        );
+
+        export default StatusCard;
+        """;
+
+        var analyzer = new TypeScriptSyntaxAnalyzer();
+        var parsed = analyzer.Parse("src/components/StatusCard.jsx", code);
+
+        parsed.ReactSymbols.Should().Contain(s => s.Name == "ThemeContext" && s.Role == ReactRole.Context);
+        var card = parsed.ReactSymbols.FirstOrDefault(s => s.Name == "StatusCard");
+        card.Should().NotBeNull();
+        card!.Role.Should().Be(ReactRole.Component);
+        card.IsDefaultExport.Should().BeTrue();
+        card.RenderedComponents.Should().Contain(c => c.Name == "Badge");
     }
 }

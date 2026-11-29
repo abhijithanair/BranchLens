@@ -95,7 +95,7 @@ public class GitService : IGitService
 
     public async Task<(bool IsClean, int UncommittedCount)> GetWorkingTreeStatusAsync(string repoPath, CancellationToken ct = default)
     {
-        var result = await _gitRunner.RunAsync(repoPath, "status --porcelain=v1", ct);
+        var result = await _gitRunner.RunAsync(repoPath, "status --porcelain=v1 -uall", ct);
         if (!result.Success)
             return (true, 0);
 
@@ -247,7 +247,7 @@ public class GitService : IGitService
             var diffUnifiedResult = await _gitRunner.RunAsync(repoPath, "diff -U0 HEAD", ct);
             var wtDiffsByFile = GitDiffParser.ParseUnifiedDiffByFile(diffUnifiedResult.StandardOutput);
 
-            var statusResult = await _gitRunner.RunAsync(repoPath, "status --porcelain=v1", ct);
+            var statusResult = await _gitRunner.RunAsync(repoPath, "status --porcelain=v1 -uall", ct);
             var porcelainFiles = GitDiffParser.ParsePorcelainStatus(statusResult.StandardOutput);
 
             foreach (var file in porcelainFiles)
@@ -262,12 +262,14 @@ public class GitService : IGitService
                     var fullPath = Path.Combine(repoPath, file.Path);
                     if (File.Exists(fullPath))
                     {
-                        try
+                        var untracked = await BuildUntrackedDiffAsync(fullPath, file.Path, ct);
+                        file.LinesAdded = untracked.LineCount;
+                        file.LinesDeleted = 0;
+                        if (string.IsNullOrEmpty(file.DiffPatch))
                         {
-                            file.LinesAdded = File.ReadAllLines(fullPath).Length;
-                            file.LinesDeleted = 0;
+                            file.DiffPatch = untracked.Patch;
+                            file.ChangedLineNumbers = untracked.ChangedLines;
                         }
-                        catch { }
                     }
                 }
 
@@ -276,7 +278,7 @@ public class GitService : IGitService
                     file.DiffPatch = diffInfo.Patch;
                     file.ChangedLineNumbers = diffInfo.ChangedLines;
                 }
-                else if (file.Status == FileChangeType.Added && file.LinesAdded > 0)
+                else if (file.Status == FileChangeType.Added && file.LinesAdded > 0 && file.ChangedLineNumbers.Count == 0)
                 {
                     file.ChangedLineNumbers = Enumerable.Range(1, file.LinesAdded).ToList();
                 }
@@ -329,7 +331,7 @@ public class GitService : IGitService
                         string.Equals(targetRef, "HEAD", StringComparison.OrdinalIgnoreCase);
         if (isCurrent)
         {
-            var uncommittedStatus = await _gitRunner.RunAsync(repoPath, "status --porcelain=v1", ct);
+            var uncommittedStatus = await _gitRunner.RunAsync(repoPath, "status --porcelain=v1 -uall", ct);
             var uncommittedFiles = GitDiffParser.ParsePorcelainStatus(uncommittedStatus.StandardOutput);
 
             if (uncommittedFiles.Count > 0)
@@ -358,12 +360,14 @@ public class GitService : IGitService
                         var fullPath = Path.Combine(repoPath, fileToUpdate.Path);
                         if (File.Exists(fullPath))
                         {
-                            try
+                            var untracked = await BuildUntrackedDiffAsync(fullPath, fileToUpdate.Path, ct);
+                            fileToUpdate.LinesAdded = untracked.LineCount;
+                            fileToUpdate.LinesDeleted = 0;
+                            if (string.IsNullOrEmpty(fileToUpdate.DiffPatch))
                             {
-                                fileToUpdate.LinesAdded = File.ReadAllLines(fullPath).Length;
-                                fileToUpdate.LinesDeleted = 0;
+                                fileToUpdate.DiffPatch = untracked.Patch;
+                                fileToUpdate.ChangedLineNumbers = untracked.ChangedLines;
                             }
-                            catch { }
                         }
                     }
 
@@ -372,7 +376,7 @@ public class GitService : IGitService
                         fileToUpdate.DiffPatch = diffInfo.Patch;
                         fileToUpdate.ChangedLineNumbers = diffInfo.ChangedLines;
                     }
-                    else if (fileToUpdate.Status == FileChangeType.Added && fileToUpdate.LinesAdded > 0)
+                    else if (fileToUpdate.Status == FileChangeType.Added && fileToUpdate.LinesAdded > 0 && fileToUpdate.ChangedLineNumbers.Count == 0)
                     {
                         fileToUpdate.ChangedLineNumbers = Enumerable.Range(1, fileToUpdate.LinesAdded).ToList();
                     }
@@ -410,10 +414,8 @@ public class GitService : IGitService
             var fullPath = Path.Combine(repoPath, filePath);
             if (File.Exists(fullPath))
             {
-                var content = await File.ReadAllTextAsync(fullPath, ct);
-                var lines = content.Split('\n');
-                return $"--- /dev/null\n+++ b/{normalizedPath}\n@@ -0,0 +1,{lines.Length} @@\n" +
-                       string.Join("\n", lines.Select(l => "+" + l));
+                var untracked = await BuildUntrackedDiffAsync(fullPath, normalizedPath, ct);
+                return untracked.Patch;
             }
             return string.Empty;
         }
@@ -429,6 +431,30 @@ public class GitService : IGitService
             return fallback.StandardOutput;
         }
         return result.StandardOutput;
+    }
+
+    private static async Task<(string Patch, int LineCount, List<int> ChangedLines)> BuildUntrackedDiffAsync(
+        string fullPath,
+        string filePath,
+        CancellationToken ct)
+    {
+        try
+        {
+            var normalizedPath = filePath.Replace('\\', '/');
+            var lines = await File.ReadAllLinesAsync(fullPath, ct);
+            if (lines.Length == 0)
+            {
+                return (string.Empty, 0, new List<int>());
+            }
+
+            var patch = $"--- /dev/null\n+++ b/{normalizedPath}\n@@ -0,0 +1,{lines.Length} @@\n" +
+                        string.Join("\n", lines.Select(l => "+" + l));
+            return (patch, lines.Length, Enumerable.Range(1, lines.Length).ToList());
+        }
+        catch
+        {
+            return (string.Empty, 0, new List<int>());
+        }
     }
 
     public async Task<string> GetFileContentAsync(string repoPath, string filePath, string gitRef, CancellationToken ct = default)

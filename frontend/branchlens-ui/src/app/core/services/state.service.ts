@@ -3,7 +3,7 @@ import { ApiService } from './api.service';
 import { WindowBridgeService } from './window-bridge.service';
 import { BranchComparison, ChangedFile, ComparisonMode, DependencyNode, LineQuestion, Repository } from '../models/models';
 
-export type WorkspaceTab = 'overview' | 'explorer' | 'graph' | 'groups' | 'review' | 'settings';
+export type WorkspaceTab = 'overview' | 'explorer' | 'graph' | 'review' | 'settings';
 
 @Injectable({
   providedIn: 'root'
@@ -24,6 +24,7 @@ export class StateService {
   public isLoading = signal<boolean>(false);
   public isComparing = signal<boolean>(false);
   public isFullContextLoading = signal<boolean>(false);
+  public isReanalyzingGraph = signal<boolean>(false);
   public errorMessage = signal<string | null>(null);
   public isCommandPaletteOpen = signal<boolean>(false);
   public questions = signal<LineQuestion[]>([]);
@@ -37,6 +38,14 @@ export class StateService {
   public coverageReport = computed(() => this.currentComparison()?.coverageReport);
   public overallCoverage = computed(() => this.coverageReport()?.overallCoveragePercentage ?? 0);
   public uncoveredFilesCount = computed(() => this.coverageReport()?.uncoveredFilesCount ?? 0);
+
+  private quickSyncTimer: any = null;
+  private isQuickSyncing = false;
+  private reanalyzeDebounceTimer: any = null;
+  private reanalysisGeneration = 0;
+  private onWindowFocus = () => {
+    this.quickSyncChangedFiles();
+  };
 
   constructor(
     private api: ApiService,
@@ -53,6 +62,14 @@ export class StateService {
       }
     });
 
+    // Global background sync so file edits unmark reviewed status on any workspace tab
+    if (typeof window !== 'undefined') {
+      window.addEventListener('focus', this.onWindowFocus);
+      this.quickSyncTimer = setInterval(() => {
+        this.quickSyncChangedFiles();
+      }, 2000);
+    }
+
     // Load recent repositories on startup
     this.loadRecentRepositories();
   }
@@ -67,6 +84,7 @@ export class StateService {
   }
 
   public async openRepository(path: string): Promise<void> {
+    this.cancelPendingReanalysis();
     this.isLoading.set(true);
     this.errorMessage.set(null);
     try {
@@ -103,6 +121,7 @@ export class StateService {
     const repo = this.currentRepository();
     if (!repo) return;
 
+    this.cancelPendingReanalysis();
     this.isComparing.set(true);
     this.errorMessage.set(null);
     try {
@@ -133,6 +152,7 @@ export class StateService {
     const repo = this.currentRepository();
     if (!comp || !repo || comp.hasFullContext || this.isFullContextLoading()) return;
 
+    this.cancelPendingReanalysis();
     this.isFullContextLoading.set(true);
     try {
       const fullComparison = await this.api.compare(
@@ -237,6 +257,64 @@ export class StateService {
     return `branchlens_questions_${encodeURIComponent(p)}_${encodeURIComponent(b)}`;
   }
 
+  private hashString(str: string): string {
+    let hash = 2166136261;
+    for (let i = 0; i < str.length; i++) {
+      hash ^= str.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+    return `${str.length}:${(hash >>> 0).toString(16)}`;
+  }
+
+  public computeFileSignature(file: ChangedFile): string {
+    const normPatch = (file.diffPatch || '').replace(/\r\n/g, '\n');
+    const changedLines = (file.changedLineNumbers || []).join(',');
+    if (normPatch) {
+      return `${file.status}|${file.oldPath || ''}|${changedLines}|${this.hashString(normPatch)}`;
+    }
+    return `${file.status}|${file.oldPath || ''}|${file.linesAdded}|${file.linesDeleted}|${changedLines}`;
+  }
+
+  private loadReviewedMap(revKey: string): { map: Map<string, string | null>; hadLegacy: boolean } {
+    const map = new Map<string, string | null>();
+    let hadLegacy = false;
+    const revJson = localStorage.getItem(revKey);
+    if (!revJson) return { map, hadLegacy };
+
+    const parsed = JSON.parse(revJson);
+    if (Array.isArray(parsed)) {
+      for (const item of parsed) {
+        if (typeof item === 'string') {
+          map.set(this.normalizePath(item), null);
+          hadLegacy = true;
+        } else if (item && typeof item.path === 'string') {
+          map.set(this.normalizePath(item.path), typeof item.signature === 'string' ? item.signature : null);
+        }
+      }
+    } else if (parsed && typeof parsed === 'object') {
+      for (const [k, v] of Object.entries(parsed)) {
+        map.set(this.normalizePath(k), typeof v === 'string' ? v : null);
+      }
+    }
+    return { map, hadLegacy };
+  }
+
+  private persistReviewsForComparison(comp: BranchComparison, repoPath: string, branch: string): void {
+    if (!repoPath) return;
+    try {
+      const revKey = this.getReviewStorageKey(repoPath, branch);
+      const reviewedRecord: Record<string, string> = {};
+      for (const f of comp.changedFiles) {
+        if (f.isReviewed) {
+          reviewedRecord[this.normalizePath(f.path)] = this.computeFileSignature(f);
+        }
+      }
+      localStorage.setItem(revKey, JSON.stringify(reviewedRecord));
+    } catch (e) {
+      console.warn('Failed to persist reviews:', e);
+    }
+  }
+
   private hydrateReviewsAndQuestions(comp: BranchComparison): void {
     try {
       const repo = this.currentRepository();
@@ -246,12 +324,28 @@ export class StateService {
       const revKey = this.getReviewStorageKey(repoPath, branch);
       const qKey = this.getQuestionStorageKey(repoPath, branch);
 
-      const revJson = localStorage.getItem(revKey);
-      const reviewedFiles: string[] = revJson ? JSON.parse(revJson) : [];
-      const reviewedSet = new Set(reviewedFiles.map(p => this.normalizePath(p)));
+      const { map: reviewedMap, hadLegacy } = this.loadReviewedMap(revKey);
+      let shouldRepersist = hadLegacy;
 
       for (const f of comp.changedFiles) {
-        f.isReviewed = reviewedSet.has(this.normalizePath(f.path));
+        const norm = this.normalizePath(f.path);
+        if (reviewedMap.has(norm)) {
+          const savedSig = reviewedMap.get(norm);
+          const currentSig = this.computeFileSignature(f);
+          if (savedSig === null || savedSig === currentSig) {
+            f.isReviewed = true;
+          } else {
+            // File changed since last review -> mark back to not reviewed
+            f.isReviewed = false;
+            shouldRepersist = true;
+          }
+        } else {
+          f.isReviewed = false;
+        }
+      }
+
+      if (shouldRepersist) {
+        this.persistReviewsForComparison(comp, repoPath, branch);
       }
 
       const qJson = localStorage.getItem(qKey);
@@ -268,13 +362,7 @@ export class StateService {
     const repoPath = repo?.path || comp?.repositoryPath || '';
     const branch = this.targetBranch() || comp?.targetRef || '';
     if (!comp || !repoPath) return;
-    try {
-      const revKey = this.getReviewStorageKey(repoPath, branch);
-      const reviewedFiles = comp.changedFiles.filter(f => f.isReviewed).map(f => this.normalizePath(f.path));
-      localStorage.setItem(revKey, JSON.stringify(reviewedFiles));
-    } catch (e) {
-      console.warn('Failed to persist reviews:', e);
-    }
+    this.persistReviewsForComparison(comp, repoPath, branch);
   }
 
   public persistQuestions(): void {
@@ -291,13 +379,14 @@ export class StateService {
     }
   }
 
-  public addQuestion(filePath: string, lineNumber: number, questionText: string): void {
+  public addQuestion(filePath: string, lineNumber: number, questionText: string, side: 'old' | 'new' = 'new'): void {
     const trimmed = questionText.trim();
     if (!trimmed) return;
     const newQ: LineQuestion = {
       id: 'q_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7),
       filePath,
       lineNumber,
+      side,
       question: trimmed,
       createdAt: new Date().toISOString()
     };
@@ -331,7 +420,7 @@ export class StateService {
   public formatAllQuestionsAsText(): string {
     const qs = this.questions();
     if (qs.length === 0) return '';
-    return qs.map(q => `${q.filePath} - Line ${q.lineNumber} - ${q.question}`).join('\n');
+    return qs.map(q => `${q.filePath} - Line ${q.lineNumber}${q.side === 'old' ? ' (old)' : ''} - ${q.question}`).join('\n');
   }
 
   public async copyAllQuestionsToClipboard(): Promise<number> {
@@ -344,8 +433,9 @@ export class StateService {
   public async quickSyncChangedFiles(): Promise<void> {
     const comp = this.currentComparison();
     const repo = this.currentRepository();
-    if (!comp || !repo || this.isComparing() || this.isLoading()) return;
+    if (!comp || !repo || this.isComparing() || this.isLoading() || this.isQuickSyncing) return;
 
+    this.isQuickSyncing = true;
     try {
       const freshFiles = await this.api.getQuickFiles(
         repo.path,
@@ -360,29 +450,43 @@ export class StateService {
         freshFiles.some(f => {
           const o = oldMap.get(this.normalizePath(f.path));
           if (!o) return true;
-          if (o.status !== f.status) return true;
           if (o.isUncommitted !== f.isUncommitted) return true;
-          if (o.linesAdded !== f.linesAdded) return true;
-          if (o.linesDeleted !== f.linesDeleted) return true;
-          const oPatch = o.diffPatch || '';
-          const fPatch = f.diffPatch || '';
-          return oPatch !== fPatch;
+          return this.computeFileSignature(o) !== this.computeFileSignature(f);
         });
 
       if (isDiff) {
-        // Hydrate reviewed status from persisted set and preserve symbols cache
         const repoPath = repo.path || comp.repositoryPath || '';
         const branch = this.targetBranch() || comp.targetRef || '';
         const revKey = this.getReviewStorageKey(repoPath, branch);
-        const revJson = localStorage.getItem(revKey);
-        const reviewedFiles: string[] = revJson ? JSON.parse(revJson) : [];
-        const reviewedSet = new Set<string>(reviewedFiles.map(p => this.normalizePath(p)));
+        const { map: reviewedMap } = this.loadReviewedMap(revKey);
         const symbolsMap = new Map(oldFiles.map(o => [this.normalizePath(o.path), o.symbols]));
+        let reviewsChanged = false;
 
         for (const f of freshFiles) {
-          f.isReviewed = reviewedSet.has(this.normalizePath(f.path));
+          const norm = this.normalizePath(f.path);
+          const o = oldMap.get(norm);
+          const currentSig = this.computeFileSignature(f);
+
+          if (o && this.computeFileSignature(o) !== currentSig) {
+            // File content/diff changed -> automatically mark back to not reviewed
+            if (o.isReviewed || reviewedMap.has(norm)) {
+              reviewsChanged = true;
+            }
+            f.isReviewed = false;
+          } else if (reviewedMap.has(norm)) {
+            const savedSig = reviewedMap.get(norm);
+            if (savedSig === null || savedSig === currentSig) {
+              f.isReviewed = true;
+            } else {
+              f.isReviewed = false;
+              reviewsChanged = true;
+            }
+          } else {
+            f.isReviewed = false;
+          }
+
           if (!f.symbols || f.symbols.length === 0) {
-            f.symbols = symbolsMap.get(this.normalizePath(f.path));
+            f.symbols = symbolsMap.get(norm);
           }
         }
 
@@ -391,6 +495,10 @@ export class StateService {
         comp.totalLinesAdded = freshFiles.reduce((acc, f) => acc + f.linesAdded, 0);
         comp.totalLinesDeleted = freshFiles.reduce((acc, f) => acc + f.linesDeleted, 0);
         comp.uncommittedFilesCount = freshFiles.filter(f => f.isUncommitted).length;
+
+        if (reviewsChanged) {
+          this.persistReviewsForComparison(comp, repoPath, branch);
+        }
 
         // Keep selected file aligned
         const currentSelectedPath = this.selectedFile()?.path;
@@ -404,9 +512,84 @@ export class StateService {
 
         this.currentComparison.set({ ...comp });
         this.diffRevision.update(v => v + 1);
+        this.scheduleBackgroundReanalysis();
       }
     } catch {
       // Background quick sync silent
+    } finally {
+      this.isQuickSyncing = false;
+    }
+  }
+
+  private cancelPendingReanalysis(): void {
+    if (this.reanalyzeDebounceTimer) {
+      clearTimeout(this.reanalyzeDebounceTimer);
+      this.reanalyzeDebounceTimer = null;
+    }
+    this.reanalysisGeneration++;
+    this.isReanalyzingGraph.set(false);
+  }
+
+  private scheduleBackgroundReanalysis(): void {
+    if (this.reanalyzeDebounceTimer) {
+      clearTimeout(this.reanalyzeDebounceTimer);
+    }
+    this.reanalyzeDebounceTimer = setTimeout(() => {
+      this.reanalyzeDebounceTimer = null;
+      void this.runBackgroundReanalysis();
+    }, 1200);
+  }
+
+  private async runBackgroundReanalysis(): Promise<void> {
+    const comp = this.currentComparison();
+    const repo = this.currentRepository();
+    if (!comp || !repo || this.isComparing() || this.isLoading() || this.isFullContextLoading()) {
+      return;
+    }
+
+    const gen = ++this.reanalysisGeneration;
+    const base = this.baseBranch();
+    const target = this.targetBranch();
+    const mode = this.comparisonMode();
+    const includeFullContext = !!comp.hasFullContext;
+
+    this.isReanalyzingGraph.set(true);
+    try {
+      const freshComp = await this.api.compare(repo.path, base, target, mode, includeFullContext);
+
+      // Ignore stale result if repository, branches, or mode changed while in flight
+      if (
+        gen !== this.reanalysisGeneration ||
+        this.normalizePath(this.currentRepository()?.path || '') !== this.normalizePath(repo.path) ||
+        this.baseBranch() !== base ||
+        this.targetBranch() !== target ||
+        this.comparisonMode() !== mode
+      ) {
+        return;
+      }
+
+      freshComp.hasFullContext = includeFullContext;
+      this.hydrateReviewsAndQuestions(freshComp);
+      this.currentComparison.set(freshComp);
+
+      const selectedPath = this.selectedFile()?.path;
+      if (selectedPath) {
+        const normSelected = this.normalizePath(selectedPath);
+        const matchedFile = freshComp.changedFiles.find(f => this.normalizePath(f.path) === normSelected);
+        this.selectedFile.set(matchedFile ?? freshComp.changedFiles[0] ?? null);
+      }
+
+      const selectedNodeId = this.selectedNode()?.id;
+      if (selectedNodeId) {
+        const matchedNode = freshComp.graphNodes.find(n => n.id === selectedNodeId);
+        this.selectedNode.set(matchedNode ?? null);
+      }
+    } catch {
+      // Silent background re-analysis failure
+    } finally {
+      if (gen === this.reanalysisGeneration) {
+        this.isReanalyzingGraph.set(false);
+      }
     }
   }
 
@@ -426,5 +609,11 @@ export class StateService {
     const b = this.baseBranch();
     const t = this.targetBranch();
     this.compare(t, b);
+  }
+
+  public openFileInVsCode(filePath: string, lineNumber?: number): void {
+    const repo = this.currentRepository();
+    if (!repo?.path || !filePath) return;
+    this.bridge.openFile(repo.path, filePath, lineNumber);
   }
 }

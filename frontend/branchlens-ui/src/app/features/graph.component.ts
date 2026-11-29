@@ -5,6 +5,7 @@ import cytoscape, { Core, EventObject } from 'cytoscape';
 import dagre from 'cytoscape-dagre';
 import fcose from 'cytoscape-fcose';
 import { StateService } from '../core/services/state.service';
+import { ThemeService } from '../core/services/theme.service';
 import { 
   DependencyNode, 
   DependencyEdge, 
@@ -359,30 +360,30 @@ export interface HoveredEdgeInfo {
             </div>
 
             <!-- Outgoing Indicator (Cyan) -->
-            <div class="flex items-center space-x-1.5 font-medium text-cyan-400" title="Outgoing connections: files called or depended on">
-              <span class="w-2.5 h-2.5 rounded-full bg-cyan-400"></span>
+            <div class="flex items-center space-x-1.5 font-medium text-cyan-500" title="Outgoing connections: files called or depended on">
+              <span class="w-2.5 h-2.5 rounded-full bg-cyan-500"></span>
               <span>Outgoing:</span>
-              <span class="px-1.5 py-0.2 rounded bg-cyan-500/20 text-cyan-300 font-mono text-[11px] font-bold">{{ outgoingCount() }}</span>
+              <span class="px-1.5 py-0.2 rounded bg-cyan-500/15 text-cyan-500 font-mono text-[11px] font-bold">{{ outgoingCount() }}</span>
             </div>
 
             <span class="text-[var(--border-subtle)]">|</span>
 
             <!-- Incoming Indicator (Purple) -->
-            <div class="flex items-center space-x-1.5 font-medium text-purple-400" title="Incoming connections: files that call or test these boxes">
-              <span class="w-2.5 h-2.5 rounded-full bg-purple-400"></span>
+            <div class="flex items-center space-x-1.5 font-medium text-purple-500" title="Incoming connections: files that call or test these boxes">
+              <span class="w-2.5 h-2.5 rounded-full bg-purple-500"></span>
               <span>Incoming:</span>
-              <span class="px-1.5 py-0.2 rounded bg-purple-500/20 text-purple-300 font-mono text-[11px] font-bold">{{ incomingCount() }}</span>
+              <span class="px-1.5 py-0.2 rounded bg-purple-500/15 text-purple-500 font-mono text-[11px] font-bold">{{ incomingCount() }}</span>
             </div>
 
-            <!-- Inspect in Changes Explorer Action (same behavior as in Review History) -->
+            <!-- Inspect in Changes Explorer & Zoom Actions -->
             @if (canInspectSelectedNode()) {
               <span class="text-[var(--border-subtle)]">|</span>
 
               <button 
                 (click)="inspectSelectedNode()"
-                class="flex items-center space-x-1.5 px-2.5 py-1 rounded bg-[var(--bg-canvas)] hover:bg-[var(--bg-surface-hover)] border border-indigo-500/40 hover:border-indigo-400 text-indigo-300 hover:text-indigo-200 text-[11px] font-medium transition-colors cursor-pointer shadow-sm"
+                class="flex items-center space-x-1.5 px-2.5 py-1 rounded bg-[var(--bg-canvas)] hover:bg-[var(--bg-surface-hover)] border border-indigo-500/40 hover:border-indigo-400 text-indigo-500 hover:text-indigo-400 text-[11px] font-medium transition-colors cursor-pointer shadow-sm"
                 title="Inspect this file in Changes Explorer">
-                <svg class="w-3.5 h-3.5 text-indigo-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <svg class="w-3.5 h-3.5 text-indigo-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                   <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
                   <polyline points="14 2 14 8 20 8"></polyline>
                   <line x1="16" y1="13" x2="8" y2="13"></line>
@@ -391,7 +392,22 @@ export interface HoveredEdgeInfo {
                 </svg>
                 <span>Inspect</span>
               </button>
+            } @else {
+              <span class="text-[var(--border-subtle)]">|</span>
             }
+
+            <button 
+              (click)="zoomToSelectedBlock()"
+              class="flex items-center space-x-1.5 px-2.5 py-1 rounded bg-[var(--bg-canvas)] hover:bg-[var(--bg-surface-hover)] border border-cyan-500/40 hover:border-cyan-400 text-cyan-500 hover:text-cyan-400 text-[11px] font-medium transition-colors cursor-pointer shadow-sm"
+              title="Zoom and center on the selected block(s)">
+              <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="11" cy="11" r="8"></circle>
+                <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                <line x1="11" y1="8" x2="11" y2="14"></line>
+                <line x1="8" y1="11" x2="14" y2="11"></line>
+              </svg>
+              <span>Zoom</span>
+            </button>
 
             <span class="text-[var(--border-subtle)]">|</span>
 
@@ -784,10 +800,10 @@ export interface HoveredEdgeInfo {
             }
 
             <!-- Node Quick Actions -->
-            <div class="pt-2">
+            <div class="pt-2 flex items-center space-x-2">
               <button 
                 (click)="openDiffForNode(node)"
-                class="w-full py-2 px-3 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-medium text-xs flex items-center justify-center space-x-1.5 transition-colors cursor-pointer shadow-sm">
+                class="flex-1 py-2 px-3 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-medium text-xs flex items-center justify-center space-x-1.5 transition-colors cursor-pointer shadow-sm">
                 <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                   <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
                   <polyline points="14 2 14 8 20 8"></polyline>
@@ -796,6 +812,18 @@ export interface HoveredEdgeInfo {
                   <polyline points="10 9 9 9 8 9"></polyline>
                 </svg>
                 <span>View File Diff</span>
+              </button>
+              <button 
+                (click)="zoomToSelectedBlock()"
+                title="Zoom and center on this node in the graph"
+                class="py-2 px-3 rounded bg-[var(--bg-canvas)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] font-medium text-xs flex items-center justify-center space-x-1 transition-colors cursor-pointer">
+                <svg class="w-3.5 h-3.5 text-cyan-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <circle cx="11" cy="11" r="8"></circle>
+                  <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                  <line x1="11" y1="8" x2="11" y2="14"></line>
+                  <line x1="8" y1="11" x2="14" y2="11"></line>
+                </svg>
+                <span>Zoom</span>
               </button>
             </div>
 
@@ -899,7 +927,10 @@ export class GraphComponent implements OnInit, OnDestroy {
     this.state.setWorkspace('explorer');
   }
 
-  constructor(public state: StateService) {
+  constructor(
+    public state: StateService,
+    private theme: ThemeService
+  ) {
     // Re-render graph whenever currentComparison or questions update
     effect(() => {
       const comp = this.state.currentComparison();
@@ -911,6 +942,16 @@ export class GraphComponent implements OnInit, OnDestroy {
           } else {
             this.renderGraph();
           }
+        });
+      }
+    });
+
+    // Update Cytoscape theme styles immediately when switching Light / Dark mode
+    effect(() => {
+      const isDark = this.theme.isDark();
+      if (this.cy) {
+        untracked(() => {
+          this.cy!.style(this.getCytoscapeStyle(isDark));
         });
       }
     });
@@ -1219,6 +1260,424 @@ export class GraphComponent implements OnInit, OnDestroy {
     this.renderGraph();
   }
 
+  private getCytoscapeStyle(isDark: boolean): any[] {
+    return [
+      // Default Node (Solid 2px border, high contrast)
+      {
+        selector: 'node',
+        style: {
+          'label': 'data(label)',
+          'color': isDark ? '#f8fafc' : '#0f172a',
+          'font-size': '11px',
+          'font-weight': 600,
+          'font-family': 'Inter, system-ui, sans-serif',
+          'text-valign': 'center',
+          'text-halign': 'center',
+          'background-color': isDark ? '#151926' : '#ffffff',
+          'border-width': 2.0,
+          'border-color': isDark ? '#3b476b' : '#cbd5e1',
+          'width': 'label',
+          'height': 38,
+          'padding': '14px',
+          'shape': 'roundrectangle'
+        }
+      },
+      // Compound Folder Containers
+      {
+        selector: 'node[nodeType = "Folder"]',
+        style: {
+          'label': 'data(label)',
+          'background-color': isDark ? '#0d111d' : '#f1f5f9',
+          'background-opacity': isDark ? 0.85 : 0.92,
+          'border-width': 2.0,
+          'border-color': isDark ? '#475569' : '#94a3b8',
+          'border-style': 'solid',
+          'font-size': '11px',
+          'font-weight': 700,
+          'color': isDark ? '#cbd5e1' : '#334155',
+          'text-valign': 'top',
+          'text-halign': 'center',
+          'padding': '18px',
+          'opacity': 1.0
+        }
+      },
+      // Added File
+      {
+        selector: 'node[changeStatus = "Added"]',
+        style: {
+          'border-color': isDark ? '#10b981' : '#059669',
+          'border-width': 2.5,
+          'background-color': isDark ? '#062d22' : '#ecfdf5',
+          'color': isDark ? '#ecfdf5' : '#065f46'
+        }
+      },
+      // Modified File
+      {
+        selector: 'node[changeStatus = "Modified"]',
+        style: {
+          'border-color': isDark ? '#f59e0b' : '#d97706',
+          'border-width': 2.5,
+          'background-color': isDark ? '#332104' : '#fffbeb',
+          'color': isDark ? '#fffbeb' : '#92400e'
+        }
+      },
+      // Deleted File
+      {
+        selector: 'node[changeStatus = "Deleted"]',
+        style: {
+          'border-color': isDark ? '#f43f5e' : '#e11d48',
+          'border-width': 2.5,
+          'background-color': isDark ? '#360914' : '#fff1f2',
+          'color': isDark ? '#fff1f2' : '#9f1239'
+        }
+      },
+      // Unchanged / Base Repository File
+      {
+        selector: 'node[changeStatus = "Unchanged"][nodeType = "File"]',
+        style: {
+          'border-color': isDark ? '#475569' : '#94a3b8',
+          'border-width': 2.0,
+          'border-style': 'dashed',
+          'background-color': isDark ? '#0f172a' : '#f8fafc',
+          'color': isDark ? '#94a3b8' : '#475569'
+        }
+      },
+      // Test Node
+      {
+        selector: 'node[isTest = "true"]',
+        style: {
+          'border-color': isDark ? '#a855f7' : '#9333ea',
+          'border-width': 2.5,
+          'background-color': isDark ? '#240c3d' : '#faf5ff',
+          'color': isDark ? '#faf5ff' : '#581c87'
+        }
+      },
+      // Reviewed Node
+      {
+        selector: 'node[reviewStatus = "reviewed"], node[changeStatus][reviewStatus = "reviewed"], node[nodeType = "File"][reviewStatus = "reviewed"]',
+        style: {
+          'border-color': isDark ? '#10b981' : '#059669',
+          'border-width': 2.5,
+          'background-image': this.reviewedBadgeSvg,
+          'background-position-x': '96%',
+          'background-position-y': '5px',
+          'background-width': '64px',
+          'background-height': '16px',
+          'background-fit': 'none',
+          'background-clip': 'none',
+          'height': 40
+        }
+      },
+      // Question Node
+      {
+        selector: 'node[reviewStatus = "question"], node[changeStatus][reviewStatus = "question"], node[nodeType = "File"][reviewStatus = "question"]',
+        style: {
+          'border-color': '#f97316',
+          'border-width': 3.0,
+          'background-image': this.questionBadgeSvg,
+          'background-position-x': '96%',
+          'background-position-y': '5px',
+          'background-width': '64px',
+          'background-height': '16px',
+          'background-fit': 'none',
+          'background-clip': 'none',
+          'height': 40
+        }
+      },
+      // Node Selected Focus
+      {
+        selector: 'node.node-selected-focus, node.node-selected-focus[changeStatus], node.node-selected-focus[nodeType = "File"], node.node-selected-focus[changeStatus][nodeType = "File"]',
+        style: {
+          'border-color': isDark ? '#ffffff' : '#4f46e5',
+          'border-width': 3.5,
+          'border-style': 'solid',
+          'background-color': isDark ? '#1e293b' : '#eef2ff',
+          'color': isDark ? '#ffffff' : '#1e1b4b',
+          'font-weight': 700,
+          'underlay-color': isDark ? '#818cf8' : '#6366f1',
+          'underlay-padding': 6,
+          'underlay-opacity': isDark ? 0.45 : 0.3,
+          'underlay-shape': 'round-rectangle',
+          'opacity': 1.0,
+          'z-index': 1000
+        }
+      },
+      {
+        selector: 'node.node-selected-focus.focus-outgoing-only, node.node-selected-focus.focus-outgoing-only[changeStatus], node.node-selected-focus.focus-outgoing-only[nodeType = "File"]',
+        style: {
+          'underlay-color': '#06b6d4',
+          'underlay-opacity': isDark ? 0.5 : 0.32,
+          'border-color': isDark ? '#ffffff' : '#0891b2'
+        }
+      },
+      {
+        selector: 'node.node-selected-focus.focus-incoming-only, node.node-selected-focus.focus-incoming-only[changeStatus], node.node-selected-focus.focus-incoming-only[nodeType = "File"]',
+        style: {
+          'underlay-color': '#a855f7',
+          'underlay-opacity': isDark ? 0.5 : 0.32,
+          'border-color': isDark ? '#ffffff' : '#9333ea'
+        }
+      },
+      {
+        selector: 'node.node-selected-focus.focus-both, node.node-selected-focus.focus-both[changeStatus], node.node-selected-focus.focus-both[nodeType = "File"]',
+        style: {
+          'underlay-color': isDark ? '#818cf8' : '#4f46e5',
+          'underlay-opacity': isDark ? 0.55 : 0.35,
+          'border-color': isDark ? '#ffffff' : '#4f46e5'
+        }
+      },
+      // Outgoing Target Node (Cyan)
+      {
+        selector: 'node.node-outgoing-target, node.node-outgoing-target[changeStatus], node.node-outgoing-target[nodeType = "File"], node.node-outgoing-target[changeStatus][nodeType = "File"]',
+        style: {
+          'border-color': isDark ? '#22d3ee' : '#0891b2',
+          'border-width': 2.5,
+          'border-style': 'solid',
+          'background-color': isDark ? '#083344' : '#ecfeff',
+          'color': isDark ? '#ecfeff' : '#164e63',
+          'font-weight': 600,
+          'underlay-color': '#06b6d4',
+          'underlay-padding': 3,
+          'underlay-opacity': isDark ? 0.25 : 0.2,
+          'underlay-shape': 'round-rectangle',
+          'opacity': 1.0,
+          'z-index': 888
+        }
+      },
+      // Incoming Source Node (Purple)
+      {
+        selector: 'node.node-incoming-source, node.node-incoming-source[changeStatus], node.node-incoming-source[nodeType = "File"], node.node-incoming-source[changeStatus][nodeType = "File"]',
+        style: {
+          'border-color': isDark ? '#c084fc' : '#9333ea',
+          'border-width': 2.5,
+          'border-style': 'solid',
+          'background-color': isDark ? '#2e1065' : '#faf5ff',
+          'color': isDark ? '#faf5ff' : '#581c87',
+          'font-weight': 600,
+          'underlay-color': '#a855f7',
+          'underlay-padding': 3,
+          'underlay-opacity': isDark ? 0.25 : 0.2,
+          'underlay-shape': 'round-rectangle',
+          'opacity': 1.0,
+          'z-index': 888
+        }
+      },
+      // Dual Connected Node (Indigo)
+      {
+        selector: 'node.node-both-connected, node.node-both-connected[changeStatus], node.node-both-connected[nodeType = "File"], node.node-both-connected[changeStatus][nodeType = "File"]',
+        style: {
+          'border-color': isDark ? '#818cf8' : '#4f46e5',
+          'border-width': 2.5,
+          'border-style': 'solid',
+          'background-color': isDark ? '#1e1b4b' : '#eef2ff',
+          'color': isDark ? '#eef2ff' : '#312e81',
+          'font-weight': 600,
+          'underlay-color': '#818cf8',
+          'underlay-padding': 3,
+          'underlay-opacity': isDark ? 0.25 : 0.2,
+          'underlay-shape': 'round-rectangle',
+          'opacity': 1.0,
+          'z-index': 890
+        }
+      },
+      {
+        selector: 'node.connected-hover',
+        style: {
+          'border-color': isDark ? '#38bdf8' : '#0284c7',
+          'border-width': 3.0
+        }
+      },
+      {
+        selector: 'node.highlighted, node.highlighted[changeStatus]',
+        style: {
+          'border-color': isDark ? '#818cf8' : '#4f46e5',
+          'border-width': 2.5,
+          'opacity': 1.0
+        }
+      },
+      // ROUTE MAP: Origin Controller Node
+      {
+        selector: 'node.node-route-origin',
+        style: {
+          'border-color': isDark ? '#c084fc' : '#9333ea',
+          'border-width': 3.5,
+          'background-color': isDark ? '#3b0764' : '#f3e8ff',
+          'color': isDark ? '#ffffff' : '#3b0764',
+          'opacity': 1.0,
+          'z-index': 9999
+        }
+      },
+      // ROUTE MAP: Step Node
+      {
+        selector: 'node.node-route-step',
+        style: {
+          'border-color': isDark ? '#22d3ee' : '#0891b2',
+          'border-width': 3.0,
+          'background-color': isDark ? '#083344' : '#ecfeff',
+          'color': isDark ? '#ecfeff' : '#164e63',
+          'opacity': 1.0,
+          'z-index': 9998
+        }
+      },
+      // Base Edges
+      {
+        selector: 'edge',
+        style: {
+          'width': 2.5,
+          'line-color': isDark ? '#64748b' : '#94a3b8',
+          'target-arrow-color': isDark ? '#64748b' : '#94a3b8',
+          'target-arrow-shape': 'triangle',
+          'curve-style': 'bezier',
+          'arrow-scale': 1.0,
+          'opacity': 0.9,
+          'underlay-color': '#38bdf8',
+          'underlay-padding': 6,
+          'underlay-opacity': 0
+        }
+      },
+      {
+        selector: 'edge[relation = "IMPLEMENTS"], edge[relation = "INHERITS"]',
+        style: {
+          'line-color': isDark ? '#10b981' : '#059669',
+          'target-arrow-color': isDark ? '#10b981' : '#059669'
+        }
+      },
+      {
+        selector: 'edge[relation = "DEPENDS_ON"], edge[relation = "CALLS"]',
+        style: {
+          'line-color': isDark ? '#f59e0b' : '#d97706',
+          'target-arrow-color': isDark ? '#f59e0b' : '#d97706'
+        }
+      },
+      {
+        selector: 'edge[relation = "IMPORTS"]',
+        style: {
+          'line-color': isDark ? '#6366f1' : '#4f46e5',
+          'target-arrow-color': isDark ? '#6366f1' : '#4f46e5'
+        }
+      },
+      {
+        selector: 'edge[relation = "TESTS"]',
+        style: {
+          'line-color': isDark ? '#a855f7' : '#9333ea',
+          'target-arrow-color': isDark ? '#a855f7' : '#9333ea',
+          'line-style': 'dashed',
+          'width': 2.5,
+          'opacity': 0.95
+        }
+      },
+      {
+        selector: 'edge.relation-hidden, edge.test-hidden',
+        style: {
+          'display': 'none'
+        }
+      },
+      {
+        selector: 'edge.edge-route-active',
+        style: {
+          'line-color': isDark ? '#06b6d4' : '#0891b2',
+          'target-arrow-color': isDark ? '#06b6d4' : '#0891b2',
+          'width': 3.5,
+          'opacity': 1.0,
+          'arrow-scale': 1.35,
+          'z-index': 9999
+        }
+      },
+      {
+        selector: 'edge.edge-outgoing, edge.edge-outgoing[relation]',
+        style: {
+          'line-color': isDark ? '#06b6d4' : '#0891b2',
+          'target-arrow-color': isDark ? '#06b6d4' : '#0891b2',
+          'target-arrow-shape': 'triangle',
+          'line-style': 'solid',
+          'width': 3.5,
+          'opacity': 1.0,
+          'arrow-scale': 1.3,
+          'underlay-color': '#06b6d4',
+          'underlay-padding': 3,
+          'underlay-opacity': isDark ? 0.3 : 0.18,
+          'z-index': 9999
+        }
+      },
+      {
+        selector: 'edge.edge-incoming, edge.edge-incoming[relation]',
+        style: {
+          'line-color': isDark ? '#a855f7' : '#9333ea',
+          'target-arrow-color': isDark ? '#a855f7' : '#9333ea',
+          'target-arrow-shape': 'triangle',
+          'line-style': 'solid',
+          'width': 3.5,
+          'opacity': 1.0,
+          'arrow-scale': 1.3,
+          'underlay-color': '#a855f7',
+          'underlay-padding': 3,
+          'underlay-opacity': isDark ? 0.3 : 0.18,
+          'z-index': 9999
+        }
+      },
+      {
+        selector: 'edge.edge-internal, edge.edge-internal[relation]',
+        style: {
+          'line-color': isDark ? '#6366f1' : '#4f46e5',
+          'target-arrow-color': isDark ? '#6366f1' : '#4f46e5',
+          'target-arrow-shape': 'triangle',
+          'line-style': 'solid',
+          'width': 3.5,
+          'opacity': 1.0,
+          'arrow-scale': 1.3,
+          'underlay-color': '#6366f1',
+          'underlay-padding': 3,
+          'underlay-opacity': isDark ? 0.3 : 0.18,
+          'z-index': 9999
+        }
+      },
+      {
+        selector: 'edge.highlighted, edge.highlighted[relation]',
+        style: {
+          'line-color': isDark ? '#818cf8' : '#4f46e5',
+          'target-arrow-color': isDark ? '#818cf8' : '#4f46e5',
+          'width': 3.0,
+          'opacity': 1.0,
+          'z-index': 9998
+        }
+      },
+      {
+        selector: 'edge.edge-hovered, edge.edge-hovered[relation]',
+        style: {
+          'line-color': isDark ? '#38bdf8' : '#0284c7',
+          'target-arrow-color': isDark ? '#38bdf8' : '#0284c7',
+          'width': 4.0,
+          'opacity': 1.0,
+          'arrow-scale': 1.3,
+          'z-index': 9999,
+          'underlay-opacity': 0.25
+        }
+      },
+      // DIMMED ELEMENTS
+      {
+        selector: 'edge.dimmed, edge.dimmed[relation]',
+        style: {
+          'opacity': isDark ? 0.06 : 0.15,
+          'line-color': isDark ? '#334155' : '#cbd5e1',
+          'target-arrow-color': isDark ? '#334155' : '#cbd5e1',
+          'target-arrow-shape': 'none',
+          'underlay-opacity': 0,
+          'z-index': 0
+        }
+      },
+      {
+        selector: 'node.dimmed:not([nodeType = "Folder"]), node.dimmed[changeStatus]:not([nodeType = "Folder"])',
+        style: {
+          'opacity': isDark ? 0.16 : 0.3,
+          'border-color': isDark ? '#1e293b' : '#cbd5e1',
+          'background-color': isDark ? '#0f172a' : '#f1f5f9',
+          'color': isDark ? '#64748b' : '#94a3b8',
+          'underlay-opacity': 0
+        }
+      }
+    ];
+  }
+
   private initCytoscape(): void {
     this.cy = cytoscape({
       container: this.cyContainer.nativeElement,
@@ -1226,435 +1685,7 @@ export class GraphComponent implements OnInit, OnDestroy {
       autounselectify: false,
       autoungrabify: true,
       userPanningEnabled: true,
-      style: [
-        // Default Node (Solid 2px border, high contrast)
-        {
-          selector: 'node',
-          style: {
-            'label': 'data(label)',
-            'color': '#f8fafc',
-            'font-size': '11px',
-            'font-weight': 600,
-            'font-family': 'Inter, system-ui, sans-serif',
-            'text-valign': 'center',
-            'text-halign': 'center',
-            'background-color': '#151926',
-            'border-width': 2.0,
-            'border-color': '#3b476b',
-            'width': 'label',
-            'height': 38,
-            'padding': '14px',
-            'shape': 'roundrectangle'
-          }
-        },
-        // Compound Folder Containers (Solid 2px border, solid contrast)
-        {
-          selector: 'node[nodeType = "Folder"]',
-          style: {
-            'label': 'data(label)',
-            'background-color': '#0d111d',
-            'background-opacity': 0.85,
-            'border-width': 2.0,
-            'border-color': '#475569',
-            'border-style': 'solid',
-            'font-size': '11px',
-            'font-weight': 700,
-            'color': '#cbd5e1',
-            'text-valign': 'top',
-            'text-halign': 'center',
-            'padding': '18px',
-            'opacity': 1.0
-          }
-        },
-        // Added File (Rich solid emerald)
-        {
-          selector: 'node[changeStatus = "Added"]',
-          style: {
-            'border-color': '#10b981',
-            'border-width': 2.5,
-            'background-color': '#062d22',
-            'color': '#ecfdf5'
-          }
-        },
-        // Modified File (Rich solid amber)
-        {
-          selector: 'node[changeStatus = "Modified"]',
-          style: {
-            'border-color': '#f59e0b',
-            'border-width': 2.5,
-            'background-color': '#332104',
-            'color': '#fffbeb'
-          }
-        },
-        // Deleted File (Rich solid rose)
-        {
-          selector: 'node[changeStatus = "Deleted"]',
-          style: {
-            'border-color': '#f43f5e',
-            'border-width': 2.5,
-            'background-color': '#360914',
-            'color': '#fff1f2'
-          }
-        },
-        // Unchanged / Base Repository File (Muted Slate / Dashed Border)
-        {
-          selector: 'node[changeStatus = "Unchanged"][nodeType = "File"]',
-          style: {
-            'border-color': '#475569',
-            'border-width': 2.0,
-            'border-style': 'dashed',
-            'background-color': '#0f172a',
-            'color': '#94a3b8'
-          }
-        },
-        // Test Node (Rich solid purple)
-        {
-          selector: 'node[isTest = "true"]',
-          style: {
-            'border-color': '#a855f7',
-            'border-width': 2.5,
-            'background-color': '#240c3d',
-            'color': '#faf5ff'
-          }
-        },
-        // Reviewed Node (Green Reviewed badge in top right corner & border)
-        {
-          selector: 'node[reviewStatus = "reviewed"], node[changeStatus][reviewStatus = "reviewed"], node[nodeType = "File"][reviewStatus = "reviewed"]',
-          style: {
-            'border-color': '#10b981',
-            'border-width': 2.5,
-            'background-image': this.reviewedBadgeSvg,
-            'background-position-x': '96%',
-            'background-position-y': '5px',
-            'background-width': '64px',
-            'background-height': '16px',
-            'background-fit': 'none',
-            'background-clip': 'none',
-            'height': 40
-          }
-        },
-        // Question Node (Amber Question badge in top right corner & border, takes precedence)
-        {
-          selector: 'node[reviewStatus = "question"], node[changeStatus][reviewStatus = "question"], node[nodeType = "File"][reviewStatus = "question"]',
-          style: {
-            'border-color': '#f97316',
-            'border-width': 3.0,
-            'background-image': this.questionBadgeSvg,
-            'background-position-x': '96%',
-            'background-position-y': '5px',
-            'background-width': '64px',
-            'background-height': '16px',
-            'background-fit': 'none',
-            'background-clip': 'none',
-            'height': 40
-          }
-        },
-        // Node Selected Focus (The clicked class box - prominently highlighted)
-        {
-          selector: 'node.node-selected-focus, node.node-selected-focus[changeStatus], node.node-selected-focus[nodeType = "File"], node.node-selected-focus[changeStatus][nodeType = "File"]',
-          style: {
-            'border-color': '#ffffff',
-            'border-width': 3.5,
-            'border-style': 'solid',
-            'background-color': '#1e293b',
-            'color': '#ffffff',
-            'font-weight': 700,
-            'underlay-color': '#818cf8',
-            'underlay-padding': 6,
-            'underlay-opacity': 0.45,
-            'underlay-shape': 'round-rectangle',
-            'opacity': 1.0,
-            'z-index': 1000
-          }
-        },
-        // Focused box with Outgoing connections only
-        {
-          selector: 'node.node-selected-focus.focus-outgoing-only, node.node-selected-focus.focus-outgoing-only[changeStatus], node.node-selected-focus.focus-outgoing-only[nodeType = "File"]',
-          style: {
-            'underlay-color': '#06b6d4',
-            'underlay-opacity': 0.5,
-            'border-color': '#ffffff'
-          }
-        },
-        // Focused box with Incoming connections only
-        {
-          selector: 'node.node-selected-focus.focus-incoming-only, node.node-selected-focus.focus-incoming-only[changeStatus], node.node-selected-focus.focus-incoming-only[nodeType = "File"]',
-          style: {
-            'underlay-color': '#a855f7',
-            'underlay-opacity': 0.5,
-            'border-color': '#ffffff'
-          }
-        },
-        // Focused box with Both Incoming and Outgoing connections
-        {
-          selector: 'node.node-selected-focus.focus-both, node.node-selected-focus.focus-both[changeStatus], node.node-selected-focus.focus-both[nodeType = "File"]',
-          style: {
-            'underlay-color': '#818cf8',
-            'underlay-opacity': 0.55,
-            'border-color': '#ffffff'
-          }
-        },
-        // Outgoing Target Node (Lightly highlighted in Cyan)
-        {
-          selector: 'node.node-outgoing-target, node.node-outgoing-target[changeStatus], node.node-outgoing-target[nodeType = "File"], node.node-outgoing-target[changeStatus][nodeType = "File"]',
-          style: {
-            'border-color': '#22d3ee',
-            'border-width': 2.5,
-            'border-style': 'solid',
-            'background-color': '#083344',
-            'color': '#ecfeff',
-            'font-weight': 600,
-            'underlay-color': '#06b6d4',
-            'underlay-padding': 3,
-            'underlay-opacity': 0.25,
-            'underlay-shape': 'round-rectangle',
-            'opacity': 1.0,
-            'z-index': 888
-          }
-        },
-        // Incoming Source Node (Lightly highlighted in Purple)
-        {
-          selector: 'node.node-incoming-source, node.node-incoming-source[changeStatus], node.node-incoming-source[nodeType = "File"], node.node-incoming-source[changeStatus][nodeType = "File"]',
-          style: {
-            'border-color': '#c084fc',
-            'border-width': 2.5,
-            'border-style': 'solid',
-            'background-color': '#2e1065',
-            'color': '#faf5ff',
-            'font-weight': 600,
-            'underlay-color': '#a855f7',
-            'underlay-padding': 3,
-            'underlay-opacity': 0.25,
-            'underlay-shape': 'round-rectangle',
-            'opacity': 1.0,
-            'z-index': 888
-          }
-        },
-        // Dual Connected Node (Lightly highlighted in Indigo/Blend)
-        {
-          selector: 'node.node-both-connected, node.node-both-connected[changeStatus], node.node-both-connected[nodeType = "File"], node.node-both-connected[changeStatus][nodeType = "File"]',
-          style: {
-            'border-color': '#818cf8',
-            'border-width': 2.5,
-            'border-style': 'solid',
-            'background-color': '#1e1b4b',
-            'color': '#eef2ff',
-            'font-weight': 600,
-            'underlay-color': '#818cf8',
-            'underlay-padding': 3,
-            'underlay-opacity': 0.25,
-            'underlay-shape': 'round-rectangle',
-            'opacity': 1.0,
-            'z-index': 890
-          }
-        },
-        // Connected Hover on Source/Target Nodes
-        {
-          selector: 'node.connected-hover',
-          style: {
-            'border-color': '#38bdf8',
-            'border-width': 3.0
-          }
-        },
-        // Generic Highlighted Element
-        {
-          selector: 'node.highlighted, node.highlighted[changeStatus]',
-          style: {
-            'border-color': '#818cf8',
-            'border-width': 2.5,
-            'opacity': 1.0
-          }
-        },
-        // ROUTE MAP: Origin Controller Node (Purple glow)
-        {
-          selector: 'node.node-route-origin',
-          style: {
-            'border-color': '#c084fc',
-            'border-width': 3.5,
-            'background-color': '#3b0764',
-            'color': '#ffffff',
-            'opacity': 1.0,
-            'z-index': 9999
-          }
-        },
-        // ROUTE MAP: Step Node (Cyan glow)
-        {
-          selector: 'node.node-route-step',
-          style: {
-            'border-color': '#22d3ee',
-            'border-width': 3.0,
-            'background-color': '#083344',
-            'color': '#ecfeff',
-            'opacity': 1.0,
-            'z-index': 9998
-          }
-        },
-        // Base Edges (Solid 2.5px width)
-        {
-          selector: 'edge',
-          style: {
-            'width': 2.5,
-            'line-color': '#64748b',
-            'target-arrow-color': '#64748b',
-            'target-arrow-shape': 'triangle',
-            'curve-style': 'bezier',
-            'arrow-scale': 1.0,
-            'opacity': 0.9,
-            'underlay-color': '#38bdf8',
-            'underlay-padding': 6,
-            'underlay-opacity': 0
-          }
-        },
-        // Implements / Inherits Edge
-        {
-          selector: 'edge[relation = "IMPLEMENTS"], edge[relation = "INHERITS"]',
-          style: {
-            'line-color': '#10b981',
-            'target-arrow-color': '#10b981'
-          }
-        },
-        // Depends On / Calls Edge
-        {
-          selector: 'edge[relation = "DEPENDS_ON"], edge[relation = "CALLS"]',
-          style: {
-            'line-color': '#f59e0b',
-            'target-arrow-color': '#f59e0b'
-          }
-        },
-        // Imports Edge
-        {
-          selector: 'edge[relation = "IMPORTS"]',
-          style: {
-            'line-color': '#6366f1',
-            'target-arrow-color': '#6366f1'
-          }
-        },
-        // Tests Edge
-        {
-          selector: 'edge[relation = "TESTS"]',
-          style: {
-            'line-color': '#a855f7',
-            'target-arrow-color': '#a855f7',
-            'line-style': 'dashed',
-            'width': 2.5,
-            'opacity': 0.95
-          }
-        },
-        // Hidden Relation Edge class
-        {
-          selector: 'edge.relation-hidden, edge.test-hidden',
-          style: {
-            'display': 'none'
-          }
-        },
-        // ROUTE MAP: Active Route Edge (Vibrant Cyan Flow)
-        {
-          selector: 'edge.edge-route-active',
-          style: {
-            'line-color': '#06b6d4',
-            'target-arrow-color': '#06b6d4',
-            'width': 3.5,
-            'opacity': 1.0,
-            'arrow-scale': 1.35,
-            'z-index': 9999
-          }
-        },
-        // OUTGOING Edge Highlight (Cyan #06b6d4)
-        {
-          selector: 'edge.edge-outgoing, edge.edge-outgoing[relation]',
-          style: {
-            'line-color': '#06b6d4',
-            'target-arrow-color': '#06b6d4',
-            'target-arrow-shape': 'triangle',
-            'line-style': 'solid',
-            'width': 3.5,
-            'opacity': 1.0,
-            'arrow-scale': 1.3,
-            'underlay-color': '#06b6d4',
-            'underlay-padding': 3,
-            'underlay-opacity': 0.3,
-            'z-index': 9999
-          }
-        },
-        // INCOMING Edge Highlight (Purple #a855f7)
-        {
-          selector: 'edge.edge-incoming, edge.edge-incoming[relation]',
-          style: {
-            'line-color': '#a855f7',
-            'target-arrow-color': '#a855f7',
-            'target-arrow-shape': 'triangle',
-            'line-style': 'solid',
-            'width': 3.5,
-            'opacity': 1.0,
-            'arrow-scale': 1.3,
-            'underlay-color': '#a855f7',
-            'underlay-padding': 3,
-            'underlay-opacity': 0.3,
-            'z-index': 9999
-          }
-        },
-        // INTERNAL Edge (between multiple selected boxes)
-        {
-          selector: 'edge.edge-internal, edge.edge-internal[relation]',
-          style: {
-            'line-color': '#6366f1',
-            'target-arrow-color': '#6366f1',
-            'target-arrow-shape': 'triangle',
-            'line-style': 'solid',
-            'width': 3.5,
-            'opacity': 1.0,
-            'arrow-scale': 1.3,
-            'underlay-color': '#6366f1',
-            'underlay-padding': 3,
-            'underlay-opacity': 0.3,
-            'z-index': 9999
-          }
-        },
-        // Generic Highlighted Edge
-        {
-          selector: 'edge.highlighted, edge.highlighted[relation]',
-          style: {
-            'line-color': '#818cf8',
-            'target-arrow-color': '#818cf8',
-            'width': 3.0,
-            'opacity': 1.0,
-            'z-index': 9998
-          }
-        },
-        // Hovered Edge Effect
-        {
-          selector: 'edge.edge-hovered, edge.edge-hovered[relation]',
-          style: {
-            'line-color': '#38bdf8',
-            'target-arrow-color': '#38bdf8',
-            'width': 4.0,
-            'opacity': 1.0,
-            'arrow-scale': 1.3,
-            'z-index': 9999,
-            'underlay-opacity': 0.25
-          }
-        },
-        // DIMMED ELEMENTS: Unrelated edges turn dark
-        {
-          selector: 'edge.dimmed, edge.dimmed[relation]',
-          style: {
-            'opacity': 0.04,
-            'line-color': '#0f1422',
-            'target-arrow-color': '#0f1422',
-            'underlay-opacity': 0,
-            'z-index': 0
-          }
-        },
-        {
-          selector: 'node.dimmed:not([nodeType = "Folder"]), node.dimmed[changeStatus]:not([nodeType = "Folder"])',
-          style: {
-            'opacity': 0.12,
-            'border-color': '#1a2233',
-            'background-color': '#090c14',
-            'underlay-opacity': 0
-          }
-        }
-      ]
+      style: this.getCytoscapeStyle(this.theme.isDark())
     });
 
     // Node Selection Handler (Supports Sections & Ctrl + Click Multi-Select)
@@ -2190,6 +2221,35 @@ export class GraphComponent implements OnInit, OnDestroy {
   public fitGraph(): void {
     if (!this.cy) return;
     this.cy.fit(undefined, 40);
+  }
+
+  public zoomToSelectedBlock(): void {
+    if (!this.cy) return;
+    const ids = this.selectedNodeIds();
+    const fallbackId = this.state.selectedNode()?.id;
+    const targetIds = ids.length > 0 ? ids : (fallbackId ? [fallbackId] : []);
+    if (targetIds.length === 0) return;
+
+    const eles = this.cy.collection();
+    for (const id of targetIds) {
+      const el = this.cy.getElementById(id);
+      if (el && el.length > 0) {
+        eles.merge(el);
+      }
+    }
+    if (eles.length === 0) return;
+
+    if (eles.length === 1) {
+      const targetZoom = Math.min(1.6, Math.max(this.cy.zoom(), 1.25));
+      this.cy.animate({
+        center: { eles },
+        zoom: targetZoom
+      }, { duration: 350, easing: 'ease-out' });
+    } else {
+      this.cy.animate({
+        fit: { eles, padding: 80 }
+      }, { duration: 350, easing: 'ease-out' });
+    }
   }
 
   public onFilterNodes(): void {

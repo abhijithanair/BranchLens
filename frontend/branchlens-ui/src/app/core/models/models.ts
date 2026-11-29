@@ -46,6 +46,7 @@ export interface LineQuestion {
   id: string;
   filePath: string;
   lineNumber: number;
+  side?: 'old' | 'new';
   question: string;
   createdAt: string;
 }
