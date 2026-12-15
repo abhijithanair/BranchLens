@@ -31,7 +31,7 @@ public class ComparisonController : ControllerBase
                 return BadRequest(new { error = "Invalid Git repository path." });
             }
 
-            var comparison = await _repositoryService.CompareAsync(request.RepositoryPath, request.BaseRef, request.TargetRef, request.Mode, request.IncludeFullContext, ct);
+            var comparison = await _repositoryService.CompareAsync(request.RepositoryPath, request.BaseRef, request.TargetRef, request.Mode, ct);
             return Ok(comparison);
         }
         catch (Exception ex)

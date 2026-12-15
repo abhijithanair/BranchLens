@@ -23,7 +23,6 @@ export class StateService {
   public targetBranch = signal<string>('HEAD');
   public isLoading = signal<boolean>(false);
   public isComparing = signal<boolean>(false);
-  public isFullContextLoading = signal<boolean>(false);
   public isReanalyzingGraph = signal<boolean>(false);
   public errorMessage = signal<string | null>(null);
   public isCommandPaletteOpen = signal<boolean>(false);
@@ -144,31 +143,6 @@ export class StateService {
       this.errorMessage.set(this.extractErrorMessage(err));
     } finally {
       this.isComparing.set(false);
-    }
-  }
-
-  public async loadFullContext(): Promise<void> {
-    const comp = this.currentComparison();
-    const repo = this.currentRepository();
-    if (!comp || !repo || comp.hasFullContext || this.isFullContextLoading()) return;
-
-    this.cancelPendingReanalysis();
-    this.isFullContextLoading.set(true);
-    try {
-      const fullComparison = await this.api.compare(
-        repo.path,
-        this.baseBranch(),
-        this.targetBranch(),
-        this.comparisonMode(),
-        true
-      );
-      this.hydrateReviewsAndQuestions(fullComparison);
-      fullComparison.hasFullContext = true;
-      this.currentComparison.set(fullComparison);
-    } catch (err: any) {
-      console.warn('Failed to load full context graph:', err);
-    } finally {
-      this.isFullContextLoading.set(false);
     }
   }
 
@@ -543,7 +517,7 @@ export class StateService {
   private async runBackgroundReanalysis(): Promise<void> {
     const comp = this.currentComparison();
     const repo = this.currentRepository();
-    if (!comp || !repo || this.isComparing() || this.isLoading() || this.isFullContextLoading()) {
+    if (!comp || !repo || this.isComparing() || this.isLoading()) {
       return;
     }
 
@@ -551,11 +525,10 @@ export class StateService {
     const base = this.baseBranch();
     const target = this.targetBranch();
     const mode = this.comparisonMode();
-    const includeFullContext = !!comp.hasFullContext;
 
     this.isReanalyzingGraph.set(true);
     try {
-      const freshComp = await this.api.compare(repo.path, base, target, mode, includeFullContext);
+      const freshComp = await this.api.compare(repo.path, base, target, mode);
 
       // Ignore stale result if repository, branches, or mode changed while in flight
       if (
@@ -568,7 +541,6 @@ export class StateService {
         return;
       }
 
-      freshComp.hasFullContext = includeFullContext;
       this.hydrateReviewsAndQuestions(freshComp);
       this.currentComparison.set(freshComp);
 

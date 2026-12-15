@@ -104,49 +104,6 @@ export interface HoveredEdgeInfo {
               </select>
             </div>
 
-            <!-- Graph Scope Toggle (Branch Changes vs Full Context) -->
-            <div class="flex items-center bg-[var(--bg-canvas)] rounded-md p-0.5 border border-[var(--border-subtle)] border-r border-[var(--border-subtle)] pr-0.5">
-              <button 
-                (click)="setGraphScope('branch')"
-                [class.bg-[var(--bg-surface-hover)]]="graphScope() === 'branch'"
-                [class.text-indigo-400]="graphScope() === 'branch'"
-                [class.font-semibold]="graphScope() === 'branch'"
-                [class.text-[var(--text-muted)]]="graphScope() !== 'branch'"
-                class="flex items-center space-x-1 px-2 py-1 rounded text-[11px] transition-colors cursor-pointer"
-                title="Default: Show only files modified or added in this branch">
-                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <line x1="6" y1="3" x2="6" y2="15"></line>
-                  <circle cx="18" cy="6" r="3"></circle>
-                  <circle cx="6" cy="18" r="3"></circle>
-                  <path d="M18 9a9 9 0 0 1-9 9"></path>
-                </svg>
-                <span>Branch Changes</span>
-              </button>
-              <button 
-                (click)="setGraphScope('full')"
-                [disabled]="state.isFullContextLoading()"
-                [class.bg-[var(--bg-surface-hover)]]="graphScope() === 'full'"
-                [class.text-cyan-400]="graphScope() === 'full'"
-                [class.font-semibold]="graphScope() === 'full'"
-                [class.text-[var(--text-muted)]]="graphScope() !== 'full'"
-                class="flex items-center space-x-1.5 px-2 py-1 rounded text-[11px] transition-colors cursor-pointer disabled:opacity-60"
-                title="Show branch changes plus connected unchanged base repository files">
-                @if (state.isFullContextLoading()) {
-                  <svg class="w-3.5 h-3.5 animate-spin text-cyan-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"></path>
-                  </svg>
-                  <span>Loading Context...</span>
-                } @else {
-                  <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <circle cx="12" cy="12" r="10"></circle>
-                    <line x1="2" y1="12" x2="22" y2="12"></line>
-                    <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1 4-10z"></path>
-                  </svg>
-                  <span>Full Context</span>
-                }
-              </button>
-            </div>
-
             <!-- Relations Filter Dropdown (All on by default, can turn off individually) -->
             <div class="relative border-r border-[var(--border-subtle)] pr-2">
               <button 
@@ -690,13 +647,21 @@ export interface HoveredEdgeInfo {
               <span class="w-2.5 h-2.5 rounded-full bg-purple-500"></span>
               <span>API Controller Entry</span>
             </div>
-            <div class="flex items-center space-x-1.5 font-medium text-cyan-400">
-              <span class="w-2.5 h-2.5 rounded-full bg-cyan-400"></span>
-              <span>Downstream Service / Repo</span>
+            <div class="flex items-center space-x-1.5 font-medium text-emerald-400">
+              <span class="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>
+              <span>Added</span>
+            </div>
+            <div class="flex items-center space-x-1.5 font-medium text-amber-400">
+              <span class="w-2.5 h-2.5 rounded-full bg-amber-500"></span>
+              <span>Modified</span>
+            </div>
+            <div class="flex items-center space-x-1.5 font-medium text-slate-400" title="Step outside the changed files (not part of this branch)">
+              <span class="w-3 h-2.5 rounded-sm border border-dashed border-slate-400"></span>
+              <span>Unchanged</span>
             </div>
             <div class="flex items-center space-x-1.5 font-medium text-cyan-300">
               <span class="w-3 h-0.5 bg-cyan-400"></span>
-              <span>Invocation Path</span>
+              <span>Call (left → right)</span>
             </div>
           }
         </div>
@@ -855,8 +820,6 @@ export class GraphComponent implements OnInit, OnDestroy {
   private readonly questionBadgeSvg = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="64" height="16" viewBox="0 0 64 16"><rect width="64" height="16" rx="3" fill="#9a3412" stroke="#f97316" stroke-width="1.2"/><text x="32" y="11.5" font-family="sans-serif" font-size="8.5" font-weight="bold" fill="#fff7ed" text-anchor="middle">? QUESTION</text></svg>');
   private middlePanCleanups: (() => void)[] = [];
 
-  // Graph Scope: 'branch' (default, only branch-modified/added files) vs 'full' (with base files)
-  public graphScope = signal<'branch' | 'full'>('branch');
 
   // Multi-Selection State
   public selectedNodeIds = signal<string[]>([]);
@@ -1033,7 +996,6 @@ export class GraphComponent implements OnInit, OnDestroy {
     this.activeRouteStepIndex.set(-1);
     const ep = this.availableEndpoints().find(e => e.id === endpointId);
     if (ep) {
-      this.renderGraph();
       this.renderRouteMap(ep);
     } else {
       this.clearRouteMap();
@@ -1056,67 +1018,90 @@ export class GraphComponent implements OnInit, OnDestroy {
     });
   }
 
+  /**
+   * Renders the selected API action as a dedicated left-to-right chain:
+   * HTTP route -> controller action -> command/query -> handler dependencies.
+   * Steps that live outside the changed files are still drawn (as dashed "unchanged" nodes),
+   * so the route is always complete.
+   */
   public renderRouteMap(ep: ApiEndpointInfo): void {
     if (!this.cy) return;
-    this.clearHighlight();
+    this.deselectAll();
+    this.cy.elements().remove();
 
-    // 1. Find controller node on Cytoscape
-    const ctrlNode = this.cy.getElementById(ep.controllerFilePath).length > 0
-      ? this.cy.getElementById(ep.controllerFilePath)
-      : this.cy.nodes().filter((n: any) => n.data('label') === ep.controllerName || n.data('label')?.includes(ep.controllerName));
+    const comp = this.state.currentComparison();
+    const statusOf = (path?: string): string => {
+      if (!path) return 'Unchanged';
+      const norm = this.state.normalizePath(path);
+      const cf = comp?.changedFiles.find(c => this.state.normalizePath(c.path) === norm);
+      return cf ? String(cf.status) : 'Unchanged';
+    };
 
-    const routeNodes = this.cy.collection();
-    const routeEdges = this.cy.collection();
+    const steps = this.getValidDownstreamCalls(ep).slice().sort((a, b) => a.stepOrder - b.stepOrder);
+    const elements: cytoscape.ElementDefinition[] = [];
 
-    if (ctrlNode && ctrlNode.length > 0) {
-      ctrlNode.addClass('node-route-origin');
-      routeNodes.merge(ctrlNode);
-    }
+    // Origin: the HTTP entry point + controller action
+    elements.push({
+      group: 'nodes',
+      data: {
+        id: 'route:origin',
+        routeNode: 'true',
+        routeIndex: -1,
+        label: `${ep.httpVerb} ${ep.routeTemplate}\n${ep.controllerName}.${ep.actionName}()`,
+        filePath: ep.controllerFilePath,
+        changeStatus: statusOf(ep.controllerFilePath),
+        nodeType: 'RouteOrigin'
+      },
+      classes: 'node-route-origin'
+    });
 
-    // 2. Add and connect downstream steps (filtered to only architectural components)
-    const validCalls = this.getValidDownstreamCalls(ep);
-    for (const call of validCalls) {
-      let stepNode: any = null;
-      if (call.targetFilePath) {
-        stepNode = this.cy.getElementById(call.targetFilePath);
-      }
-      if (!stepNode || stepNode.length === 0) {
-        stepNode = this.cy.nodes().filter((n: any) => 
-          n.data('label') === call.targetTypeName || 
-          n.data('label')?.includes(call.targetTypeName)
-        );
-      }
+    // Steps. A step whose Reason reads "<Owner> references/invokes/consumes <X>" hangs off its owner step
+    // (e.g. a handler hangs off its command); everything else hangs off the controller action.
+    const idOf = (i: number) => `route:step:${i}`;
+    const ownerIndex = (step: ApiCallStep): number => {
+      const m = /^(\w+)\s+(?:references|invokes|consumes|uses)\b/.exec(step.reason || '');
+      if (!m) return -1;
+      const owner = m[1].toLowerCase();
+      return steps.findIndex(s => {
+        const name = s.targetTypeName.toLowerCase();
+        return s !== step && (owner === name || owner.startsWith(name));
+      });
+    };
 
-      if (stepNode && stepNode.length > 0) {
-        stepNode.addClass('node-route-step');
-        routeNodes.merge(stepNode);
+    steps.forEach((step, i) => {
+      const status = statusOf(step.targetFilePath);
+      const external = !step.targetFilePath || status === 'Unchanged';
+      elements.push({
+        group: 'nodes',
+        data: {
+          id: idOf(i),
+          routeNode: 'true',
+          routeIndex: i,
+          routeExternal: external ? 'true' : undefined,
+          label: `${step.targetTypeName}\n${step.stepRole || 'Component'} · ${external ? 'unchanged' : status}`,
+          filePath: step.targetFilePath,
+          changeStatus: status,
+          nodeType: 'RouteStep'
+        }
+      });
 
-        // Find connecting edges in cytoscape between any already gathered route node and this stepNode
-        const connecting = this.cy.edges().filter((e: any) => 
-          (routeNodes.contains(e.source()) && e.target().id() === stepNode.id()) ||
-          (e.source().id() === stepNode.id() && routeNodes.contains(e.target()))
-        );
-        connecting.addClass('edge-route-active');
-        routeEdges.merge(connecting);
-      }
-    }
+      const owner = ownerIndex(step);
+      const isDetail = step.memberName === 'dependency' || step.memberName === 'hook' || step.memberName === 'context';
+      elements.push({
+        group: 'edges',
+        data: {
+          id: `route:edge:${i}`,
+          source: owner >= 0 ? idOf(owner) : 'route:origin',
+          target: idOf(i),
+          relation: 'CALLS',
+          routeEdge: 'true',
+          edgeLabel: !isDetail && step.memberName ? (step.memberName === 'new' ? 'new' : `${step.memberName}()`) : ''
+        }
+      });
+    });
 
-    // 3. Follow direct downstream CALLS & DEPENDS_ON edges from controller if any
-    if (ctrlNode && ctrlNode.length > 0) {
-      const directOut = ctrlNode.outgoers('edge[relation != "TESTS"]');
-      directOut.addClass('edge-route-active');
-      routeEdges.merge(directOut);
-      const outTargets = directOut.targets().not('[nodeType = "Folder"]');
-      outTargets.addClass('node-route-step');
-      routeNodes.merge(outTargets);
-    }
-
-    // 4. Dim all other non-route elements
-    const activeWithAncestors = routeNodes.add(routeNodes.ancestors()).add(routeEdges);
-    this.cy.elements().not(activeWithAncestors).addClass('dimmed');
-
-    // 5. Fit the route nicely
-    this.fitRoute();
+    this.cy.add(elements);
+    this.applyLayout();
   }
 
   public fitRoute(): void {
@@ -1245,19 +1230,6 @@ export class GraphComponent implements OnInit, OnDestroy {
     if (this.selectedNodeIds().length > 0) {
       this.highlightMultiNeighborhood(this.selectedNodeIds());
     }
-  }
-
-  public async setGraphScope(scope: 'branch' | 'full'): Promise<void> {
-    if (this.graphScope() === scope) return;
-    this.graphScope.set(scope);
-
-    if (scope === 'full') {
-      const comp = this.state.currentComparison();
-      if (comp && !comp.hasFullContext) {
-        await this.state.loadFullContext();
-      }
-    }
-    this.renderGraph();
   }
 
   private getCytoscapeStyle(isDark: boolean): any[] {
@@ -1495,6 +1467,33 @@ export class GraphComponent implements OnInit, OnDestroy {
           'opacity': 1.0
         }
       },
+      // ROUTE MAP: chain nodes (multi-line label boxes)
+      {
+        selector: 'node[routeNode]',
+        style: {
+          'shape': 'round-rectangle',
+          'text-wrap': 'wrap',
+          'text-max-width': '300px',
+          'text-valign': 'center',
+          'text-halign': 'center',
+          'width': 'label',
+          'height': 'label',
+          'padding': '14px',
+          'font-size': '12px',
+          'line-height': 1.4
+        }
+      },
+      // ROUTE MAP: step that is not part of the changed files
+      {
+        selector: 'node[routeExternal]',
+        style: {
+          'border-style': 'dashed',
+          'border-width': 2,
+          'border-color': isDark ? '#64748b' : '#94a3b8',
+          'background-color': isDark ? '#0f172a' : '#f1f5f9',
+          'color': isDark ? '#94a3b8' : '#475569'
+        }
+      },
       // ROUTE MAP: Origin Controller Node
       {
         selector: 'node.node-route-origin',
@@ -1564,6 +1563,31 @@ export class GraphComponent implements OnInit, OnDestroy {
           'line-style': 'dashed',
           'width': 2.5,
           'opacity': 0.95
+        }
+      },
+      {
+        // Connection that already existed before this branch: shown faint so branch changes stand out
+        selector: 'edge[preexisting = "true"]',
+        style: {
+          'width': 1.5,
+          'opacity': 0.35,
+          'line-style': 'dotted'
+        }
+      },
+      {
+        selector: 'edge[routeEdge]',
+        style: {
+          'curve-style': 'bezier',
+          'width': 2.5,
+          'opacity': 1,
+          'line-color': isDark ? '#22d3ee' : '#0891b2',
+          'target-arrow-color': isDark ? '#22d3ee' : '#0891b2',
+          'label': 'data(edgeLabel)',
+          'font-size': '10px',
+          'color': isDark ? '#a5f3fc' : '#155e75',
+          'text-background-color': isDark ? '#0b1220' : '#ffffff',
+          'text-background-opacity': 0.9,
+          'text-background-padding': '2px'
         }
       },
       {
@@ -1696,13 +1720,9 @@ export class GraphComponent implements OnInit, OnDestroy {
       if (this.graphViewMode() === 'routemap') {
         const ep = this.currentEndpoint();
         if (ep) {
-          const validSteps = this.getValidDownstreamCalls(ep);
-          const stepIdx = validSteps.findIndex(s => 
-            s.targetTypeName === node.data('label') || 
-            s.targetFilePath === node.id() ||
-            node.data('label')?.includes(s.targetTypeName)
-          );
-          if (stepIdx >= 0) {
+          const validSteps = this.getValidDownstreamCalls(ep).slice().sort((a, b) => a.stepOrder - b.stepOrder);
+          const stepIdx = typeof node.data('routeIndex') === 'number' ? node.data('routeIndex') : -1;
+          if (stepIdx >= 0 && validSteps[stepIdx]) {
             this.selectRouteStep(validSteps[stepIdx], stepIdx);
             return;
           }
@@ -1912,10 +1932,17 @@ export class GraphComponent implements OnInit, OnDestroy {
     const comp = this.state.currentComparison();
     if (!comp) return;
 
+    // Route Map has its own dedicated left-to-right canvas
+    if (this.graphViewMode() === 'routemap') {
+      const routeEp = this.currentEndpoint();
+      if (routeEp) {
+        this.renderRouteMap(routeEp);
+        return;
+      }
+    }
+
     this.cy.elements().remove();
     this.deselectAll();
-
-    const isBranchOnly = this.graphScope() === 'branch';
 
     // In Route Map Mode, also include any unchanged files that participate as steps in the active endpoint route!
     const activeRouteFilePaths = new Set<string>();
@@ -1930,9 +1957,7 @@ export class GraphComponent implements OnInit, OnDestroy {
     }
 
     // 1. Identify which file nodes to include
-    const fileNodes = isBranchOnly
-      ? comp.graphNodes.filter(n => n.nodeType === 'File' && (n.changeStatus !== 'Unchanged' || activeRouteFilePaths.has(n.filePath || n.id)))
-      : comp.graphNodes.filter(n => n.nodeType === 'File');
+    const fileNodes = comp.graphNodes.filter(n => n.nodeType === 'File' && (n.changeStatus !== 'Unchanged' || activeRouteFilePaths.has(n.filePath || n.id)));
 
     const includedFileIds = new Set(fileNodes.map(n => n.id));
 
@@ -1992,23 +2017,15 @@ export class GraphComponent implements OnInit, OnDestroy {
     // Add edges where both source and target are in the active graph
     for (const edge of comp.graphEdges) {
       if (includedFileIds.has(edge.sourceId) && includedFileIds.has(edge.targetId)) {
-        // In Branch Changes mode, do NOT show pre-existing connections between modified files
-        // that were not introduced or modified in this branch!
-        if (isBranchOnly) {
-          if (edge.isBranchChange === false) {
-            continue;
-          }
+        // Pre-existing connections (the referencing line was not added in this branch) are still drawn,
+        // but dimmed, so branch-introduced edges stay prominent without losing real relationships.
+        let isPreExisting = edge.isBranchChange === false;
+        if (edge.isBranchChange === undefined || edge.isBranchChange === null) {
           // Fallback if isBranchChange not explicitly set:
           const sourceFile = comp.changedFiles.find(f => f.path === edge.sourceId);
-          const targetFile = comp.changedFiles.find(f => f.path === edge.targetId);
-          if (sourceFile?.status === 'Modified' && targetFile?.status === 'Modified') {
-            if (sourceFile.changedLineNumbers && sourceFile.changedLineNumbers.length > 0) {
-              const lineNum = edge.evidence?.lineNumber || 0;
-              const isModifiedInBranch = lineNum > 0 && sourceFile.changedLineNumbers.some(l => Math.abs(l - lineNum) <= 2);
-              if (!isModifiedInBranch) {
-                continue;
-              }
-            }
+          if (sourceFile?.status === 'Modified' && sourceFile.changedLineNumbers && sourceFile.changedLineNumbers.length > 0) {
+            const lineNum = edge.evidence?.lineNumber || 0;
+            isPreExisting = !(lineNum > 0 && sourceFile.changedLineNumbers.includes(lineNum));
           }
         }
 
@@ -2019,6 +2036,7 @@ export class GraphComponent implements OnInit, OnDestroy {
             source: edge.sourceId,
             target: edge.targetId,
             relation: edge.relationshipType,
+            preexisting: isPreExisting ? 'true' : 'false',
             edgeModel: edge
           }
         });
@@ -2179,7 +2197,16 @@ export class GraphComponent implements OnInit, OnDestroy {
 
     let layoutOptions: cytoscape.LayoutOptions;
 
-    if (this.currentLayout === 'dagre') {
+    if (this.graphViewMode() === 'routemap') {
+      // Route chain always reads left-to-right
+      layoutOptions = {
+        name: 'dagre',
+        rankDir: 'LR',
+        nodeDimensionsIncludeLabels: true,
+        rankSep: 120,
+        nodeSep: 36
+      } as any;
+    } else if (this.currentLayout === 'dagre') {
       layoutOptions = {
         name: 'dagre',
         rankDir: 'TB',

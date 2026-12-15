@@ -74,8 +74,7 @@ public class RoslynAnalyzerTests
             sampleRepo,
             changedFiles,
             "main",
-            "feature/ai-payment-pipeline",
-            includeFullContext: true
+            "feature/ai-payment-pipeline"
         );
 
         result.DiscoveredEdges.Should().NotBeEmpty();
@@ -101,10 +100,10 @@ public class RoslynAnalyzerTests
         dependsEdge!.Evidence!.Reason.Should().NotBeNullOrWhiteSpace();
         dependsEdge.Evidence.CodeSnippet.Should().NotBeNullOrWhiteSpace();
 
-        // Check edges for OrderService
+        // Check edges for OrderService (only changed files are resolved in branch analysis)
         var orderServiceEdges = result.DiscoveredEdges.Where(e => e.SourceId.Contains("OrderService.cs")).ToList();
         var targetFiles = orderServiceEdges.Select(e => e.TargetId).ToList();
-        targetFiles.Should().Contain(t => t.Contains("IOrderRepository.cs"));
+        targetFiles.Should().Contain(t => t.Contains("IPaymentProcessingService.cs"));
     }
 
     [Fact]

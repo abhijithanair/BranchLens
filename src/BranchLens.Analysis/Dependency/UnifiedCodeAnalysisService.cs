@@ -25,7 +25,6 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
         IReadOnlyList<ChangedFile> changedFiles,
         string baseRef,
         string targetRef,
-        bool includeFullContext = false,
         CancellationToken ct = default)
     {
         var edges = new List<DependencyEdge>();
@@ -116,7 +115,7 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
                 // A) Implements / Inherits
                 foreach (var baseType in type.BaseAndInterfaceTypes)
                 {
-                    var target = ResolveTargetType(baseType, repoPath, typeRegistry, includeFullContext);
+                    var target = ResolveTargetType(baseType, repoPath, typeRegistry);
                     if (target.HasValue && !string.Equals(target.Value.FilePath, filePath, StringComparison.OrdinalIgnoreCase))
                     {
                         var rel = baseType.StartsWith('I') && baseType.Length > 1 && char.IsUpper(baseType[1])
@@ -142,7 +141,7 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
                 // B) DI Constructor Dependencies, Generic References & Instantiations
                 foreach (var ev in type.Evidences)
                 {
-                    var target = ResolveTargetType(ev.TargetTypeName, repoPath, typeRegistry, includeFullContext);
+                    var target = ResolveTargetType(ev.TargetTypeName, repoPath, typeRegistry);
                     if (target.HasValue && !string.Equals(target.Value.FilePath, filePath, StringComparison.OrdinalIgnoreCase))
                     {
                         AddEdge(edges, new DependencyEdge
@@ -162,7 +161,7 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
                 // C) General Referenced Types
                 foreach (var refType in type.ReferencedTypeNames)
                 {
-                    var target = ResolveTargetType(refType, repoPath, typeRegistry, includeFullContext);
+                    var target = ResolveTargetType(refType, repoPath, typeRegistry);
                     if (target.HasValue && !string.Equals(target.Value.FilePath, filePath, StringComparison.OrdinalIgnoreCase))
                     {
                         var evidence = type.Evidences.FirstOrDefault(e => string.Equals(e.TargetTypeName, refType, StringComparison.OrdinalIgnoreCase));
@@ -192,7 +191,7 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
             // A) ES Module Imports (relative, CSS/style modules, and path alias support)
             foreach (var imp in parsed.Imports)
             {
-                var targetPath = ResolveTargetTsOrCompanionFile(currentDir, imp.RawModuleSpecifier, repoPath, changedFiles, includeFullContext);
+                var targetPath = ResolveTargetTsOrCompanionFile(currentDir, imp.RawModuleSpecifier, repoPath, changedFiles);
                 if (!string.IsNullOrEmpty(targetPath) && !string.Equals(targetPath, filePath, StringComparison.OrdinalIgnoreCase))
                 {
                     AddEdge(edges, new DependencyEdge
@@ -217,7 +216,7 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
                 // Rendered JSX child components (<ChildComponent />)
                 foreach (var child in rSym.RenderedComponents)
                 {
-                    var childPath = ResolveReactSymbolFile(child.Name, parsed, tsParsed, repoPath, changedFiles, includeFullContext);
+                    var childPath = ResolveReactSymbolFile(child.Name, parsed, tsParsed, repoPath, changedFiles);
                     if (!string.IsNullOrEmpty(childPath) && !string.Equals(childPath, filePath, StringComparison.OrdinalIgnoreCase))
                     {
                         AddEdge(edges, new DependencyEdge
@@ -237,7 +236,7 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
                 // Custom Hooks (useOrders(), useAuth())
                 foreach (var hook in rSym.UsedHooks)
                 {
-                    var hookPath = ResolveReactSymbolFile(hook.Name, parsed, tsParsed, repoPath, changedFiles, includeFullContext);
+                    var hookPath = ResolveReactSymbolFile(hook.Name, parsed, tsParsed, repoPath, changedFiles);
                     if (!string.IsNullOrEmpty(hookPath) && !string.Equals(hookPath, filePath, StringComparison.OrdinalIgnoreCase))
                     {
                         AddEdge(edges, new DependencyEdge
@@ -257,7 +256,7 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
                 // React Context consumption (useContext(AuthContext))
                 foreach (var ctx in rSym.UsedContexts)
                 {
-                    var ctxPath = ResolveReactSymbolFile(ctx.Name, parsed, tsParsed, repoPath, changedFiles, includeFullContext);
+                    var ctxPath = ResolveReactSymbolFile(ctx.Name, parsed, tsParsed, repoPath, changedFiles);
                     if (!string.IsNullOrEmpty(ctxPath) && !string.Equals(ctxPath, filePath, StringComparison.OrdinalIgnoreCase))
                     {
                         AddEdge(edges, new DependencyEdge
@@ -277,7 +276,7 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
                 // Imported services / API clients called inside components or hooks
                 foreach (var inv in rSym.InvokedImports)
                 {
-                    var invPath = ResolveReactSymbolFile(inv.Name, parsed, tsParsed, repoPath, changedFiles, includeFullContext);
+                    var invPath = ResolveReactSymbolFile(inv.Name, parsed, tsParsed, repoPath, changedFiles);
                     if (!string.IsNullOrEmpty(invPath) && !string.Equals(invPath, filePath, StringComparison.OrdinalIgnoreCase))
                     {
                         AddEdge(edges, new DependencyEdge
@@ -301,11 +300,11 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
                 string? compPath = null;
                 if (!string.IsNullOrEmpty(route.ComponentName))
                 {
-                    compPath = ResolveReactSymbolFile(route.ComponentName, parsed, tsParsed, repoPath, changedFiles, includeFullContext);
+                    compPath = ResolveReactSymbolFile(route.ComponentName, parsed, tsParsed, repoPath, changedFiles);
                 }
                 else if (!string.IsNullOrEmpty(route.LazyModule))
                 {
-                    compPath = ResolveTargetTsOrCompanionFile(currentDir, route.LazyModule, repoPath, changedFiles, includeFullContext);
+                    compPath = ResolveTargetTsOrCompanionFile(currentDir, route.LazyModule, repoPath, changedFiles);
                 }
 
                 if (!string.IsNullOrEmpty(compPath) && !string.Equals(compPath, filePath, StringComparison.OrdinalIgnoreCase))
@@ -337,7 +336,7 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
                 // Resolve direct step file paths
                 foreach (var step in ep.DownstreamCalls)
                 {
-                    var target = ResolveTargetType(step.TargetTypeName, repoPath, typeRegistry, includeFullContext);
+                    var target = ResolveTargetType(step.TargetTypeName, repoPath, typeRegistry);
                     if (target.HasValue)
                     {
                         step.TargetFilePath = target.Value.FilePath;
@@ -351,6 +350,11 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
                     }
                 }
 
+                // Drop framework / plumbing calls (mediator dispatch, result helpers, loggers) that are not part of the
+                // business route and can never be mapped to a file.
+                ep.DownstreamCalls.RemoveAll(s => string.IsNullOrEmpty(s.TargetFilePath) && IsRoutePlumbing(s.TargetTypeName));
+                for (var i = 0; i < ep.DownstreamCalls.Count; i++) ep.DownstreamCalls[i].StepOrder = i + 1;
+
                 // Expand Tier 2 downstream dependencies
                 var directTargetTypes = ep.DownstreamCalls.Select(s => s.TargetTypeName).ToHashSet(StringComparer.OrdinalIgnoreCase);
                 var tier2Steps = new List<ApiCallStep>();
@@ -363,6 +367,18 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
                         .Select(v => v.TypeInfo)
                         .ToList();
 
+                    // CQRS: a command/query record and its handler usually live in the same file. Follow the handler so the
+                    // route continues into what it really uses (validators, db context, services), not just the message type.
+                    var directEntry = typeRegistry.Values.FirstOrDefault(v => string.Equals(v.TypeInfo.Name, directType, StringComparison.OrdinalIgnoreCase));
+                    if (!string.IsNullOrEmpty(directEntry.FilePath))
+                    {
+                        matchedTypes.AddRange(typeRegistry.Values
+                            .Where(v => string.Equals(v.FilePath, directEntry.FilePath, StringComparison.OrdinalIgnoreCase) &&
+                                        v.TypeInfo.Name.EndsWith("Handler", StringComparison.OrdinalIgnoreCase) &&
+                                        !matchedTypes.Contains(v.TypeInfo))
+                            .Select(v => v.TypeInfo));
+                    }
+
                     foreach (var mType in matchedTypes)
                     {
                         foreach (var ev in mType.Evidences)
@@ -372,7 +388,7 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
 
                             if (!directTargetTypes.Contains(ev.TargetTypeName) && !string.Equals(ev.TargetTypeName, ep.ControllerName, StringComparison.OrdinalIgnoreCase))
                             {
-                                var t2Target = ResolveTargetType(ev.TargetTypeName, repoPath, typeRegistry, includeFullContext);
+                                var t2Target = ResolveTargetType(ev.TargetTypeName, repoPath, typeRegistry);
                                 if (!t2Target.HasValue) continue;
 
                                 tier2Steps.Add(new ApiCallStep
@@ -412,7 +428,7 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
                 // Resolve direct step file paths
                 foreach (var step in ep.DownstreamCalls)
                 {
-                    var targetPath = ResolveReactSymbolFile(step.TargetTypeName, parsed, tsParsed, repoPath, changedFiles, includeFullContext);
+                    var targetPath = ResolveReactSymbolFile(step.TargetTypeName, parsed, tsParsed, repoPath, changedFiles);
                     if (!string.IsNullOrEmpty(targetPath))
                     {
                         step.TargetFilePath = targetPath;
@@ -439,7 +455,7 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
                             if (IsBuiltInType(hook.Name) || CSharpSyntaxTreeAnalyzer.IsBuiltInType(hook.Name)) continue;
                             if (!directTargetTypes.Contains(hook.Name) && !string.Equals(hook.Name, ep.ControllerName, StringComparison.OrdinalIgnoreCase))
                             {
-                                var hPath = ResolveReactSymbolFile(hook.Name, targetSymParsed, tsParsed, repoPath, changedFiles, includeFullContext);
+                                var hPath = ResolveReactSymbolFile(hook.Name, targetSymParsed, tsParsed, repoPath, changedFiles);
                                 if (string.IsNullOrEmpty(hPath)) continue;
 
                                 tier2Steps.Add(new ApiCallStep
@@ -462,7 +478,7 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
                             if (IsBuiltInType(ctx.Name)) continue;
                             if (!directTargetTypes.Contains(ctx.Name) && !string.Equals(ctx.Name, ep.ControllerName, StringComparison.OrdinalIgnoreCase))
                             {
-                                var cPath = ResolveReactSymbolFile(ctx.Name, targetSymParsed, tsParsed, repoPath, changedFiles, includeFullContext);
+                                var cPath = ResolveReactSymbolFile(ctx.Name, targetSymParsed, tsParsed, repoPath, changedFiles);
                                 if (string.IsNullOrEmpty(cPath)) continue;
 
                                 tier2Steps.Add(new ApiCallStep
@@ -523,36 +539,13 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
     private static (string FilePath, ParsedTypeInfo TypeInfo)? ResolveTargetType(
         string typeName,
         string repoPath,
-        Dictionary<string, (string FilePath, ParsedTypeInfo TypeInfo)> typeRegistry,
-        bool includeFullContext)
+        Dictionary<string, (string FilePath, ParsedTypeInfo TypeInfo)> typeRegistry)
     {
         if (typeRegistry.TryGetValue(typeName, out var target))
         {
             return target;
         }
 
-        if (includeFullContext && Directory.Exists(repoPath))
-        {
-            try
-            {
-                var candidates = Directory.GetFiles(repoPath, $"{typeName}.cs", SearchOption.AllDirectories);
-                foreach (var c in candidates)
-                {
-                    if (c.Contains("\\bin\\") || c.Contains("/bin/") ||
-                        c.Contains("\\obj\\") || c.Contains("/obj/") ||
-                        c.Contains("\\.git\\") || c.Contains("/.git/"))
-                    {
-                        continue;
-                    }
-
-                    var rel = Path.GetRelativePath(repoPath, c).Replace('\\', '/');
-                    var res = (rel, new ParsedTypeInfo { Name = typeName, LineNumber = 1 });
-                    typeRegistry[typeName] = res;
-                    return res;
-                }
-            }
-            catch { }
-        }
 
         return null;
     }
@@ -608,8 +601,7 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
         string currentDir,
         string specifier,
         string repoPath,
-        IReadOnlyList<ChangedFile> changedFiles,
-        bool includeFullContext)
+        IReadOnlyList<ChangedFile> changedFiles)
     {
         if (string.IsNullOrWhiteSpace(specifier)) return null;
 
@@ -660,34 +652,6 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
 
             if (match != null) return match.Path;
 
-            if (includeFullContext && Directory.Exists(repoPath))
-            {
-                try
-                {
-                    var baseName = Path.GetFileName(subPath);
-                    var candidateNames = Path.HasExtension(baseName)
-                        ? new[] { baseName }
-                        : new[] { baseName + ".tsx", baseName + ".ts", baseName + ".jsx", baseName + ".js" };
-
-                    foreach (var fileName in candidateNames)
-                    {
-                        var found = Directory.GetFiles(repoPath, fileName, SearchOption.AllDirectories)
-                            .FirstOrDefault(c =>
-                            {
-                                var norm = c.Replace('\\', '/');
-                                return !norm.Contains("/node_modules/") && !norm.Contains("/.git/") && !norm.Contains("/dist/") &&
-                                       (norm.EndsWith("/" + subPath + Path.GetExtension(fileName), StringComparison.OrdinalIgnoreCase) ||
-                                        norm.EndsWith("/" + subPath, StringComparison.OrdinalIgnoreCase));
-                            });
-
-                        if (found != null)
-                        {
-                            return Path.GetRelativePath(repoPath, found).Replace('\\', '/');
-                        }
-                    }
-                }
-                catch { }
-            }
         }
 
         return null;
@@ -698,8 +662,7 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
         TypeScriptParsedFile? sourceParsed,
         Dictionary<string, TypeScriptParsedFile> tsParsed,
         string repoPath,
-        IReadOnlyList<ChangedFile> changedFiles,
-        bool includeFullContext)
+        IReadOnlyList<ChangedFile> changedFiles)
     {
         if (string.IsNullOrWhiteSpace(symbolName) || IsBuiltInType(symbolName)) return null;
 
@@ -711,7 +674,7 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
             if (matchingImport != null)
             {
                 var sourceDir = Path.GetDirectoryName(sourceParsed.FilePath)?.Replace('\\', '/') ?? "";
-                var importedPath = ResolveTargetTsOrCompanionFile(sourceDir, matchingImport.RawModuleSpecifier, repoPath, changedFiles, includeFullContext);
+                var importedPath = ResolveTargetTsOrCompanionFile(sourceDir, matchingImport.RawModuleSpecifier, repoPath, changedFiles);
                 if (!string.IsNullOrEmpty(importedPath))
                 {
                     return importedPath;
@@ -738,35 +701,19 @@ public class UnifiedCodeAnalysisService : ICodeAnalysisService
 
         if (matchedFile != null) return matchedFile.Path;
 
-        // 4. Search disk for matching React/TypeScript/JS file ONLY when full context is requested
-        if (includeFullContext && Directory.Exists(repoPath))
-        {
-            try
-            {
-                var patterns = new[] { "*.tsx", "*.ts", "*.jsx", "*.js" };
-                foreach (var pattern in patterns)
-                {
-                    var files = Directory.GetFiles(repoPath, pattern, SearchOption.AllDirectories);
-                    foreach (var f in files)
-                    {
-                        var norm = f.Replace('\\', '/');
-                        if (norm.Contains("/node_modules/") || norm.Contains("/dist/") || norm.Contains("/build/") || norm.Contains("/.git/"))
-                        {
-                            continue;
-                        }
-
-                        var fn = Path.GetFileNameWithoutExtension(f).Replace("-", "").Replace("_", "").Replace(".", "");
-                        if (fn.Equals(symbolName, StringComparison.OrdinalIgnoreCase))
-                        {
-                            return Path.GetRelativePath(repoPath, f).Replace('\\', '/');
-                        }
-                    }
-                }
-            }
-            catch { }
-        }
 
         return null;
+    }
+
+    private static bool IsRoutePlumbing(string typeName)
+    {
+        if (string.IsNullOrWhiteSpace(typeName)) return true;
+        return typeName.EndsWith("Dispatcher", StringComparison.OrdinalIgnoreCase) ||
+               typeName.EndsWith("Mediator", StringComparison.OrdinalIgnoreCase) ||
+               typeName.EndsWith("Result", StringComparison.OrdinalIgnoreCase) ||
+               typeName.StartsWith("ILogger", StringComparison.OrdinalIgnoreCase) ||
+               typeName.StartsWith("ApiResponse", StringComparison.OrdinalIgnoreCase) ||
+               typeName is "ProblemDetails" or "StatusCodes" or "HttpContext" or "Ok" or "NotFound" or "BadRequest";
     }
 
     private static bool IsBuiltInType(string name)

@@ -8,8 +8,7 @@ public record CompareRequest(
     string RepositoryPath,
     string BaseRef,
     string TargetRef,
-    ComparisonMode Mode = ComparisonMode.BranchMergeBase,
-    bool IncludeFullContext = false
+    ComparisonMode Mode = ComparisonMode.BranchMergeBase
 );
 
 public record FileDiffRequest(

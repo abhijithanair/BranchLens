@@ -102,7 +102,7 @@ public class RepositoryService : IRepositoryService
         return list;
     }
 
-    public async Task<BranchComparison> CompareAsync(string repoPath, string baseRef, string targetRef, ComparisonMode mode, bool includeFullContext = false, CancellationToken ct = default)
+    public async Task<BranchComparison> CompareAsync(string repoPath, string baseRef, string targetRef, ComparisonMode mode, CancellationToken ct = default)
     {
         var normalizedPath = Path.GetFullPath(repoPath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
 
@@ -238,7 +238,7 @@ public class RepositoryService : IRepositoryService
         {
             try
             {
-                var analysis = await _codeAnalysisService.AnalyzeFilesAsync(normalizedPath, changedFiles, baseRef, targetRef, includeFullContext, ct);
+                var analysis = await _codeAnalysisService.AnalyzeFilesAsync(normalizedPath, changedFiles, baseRef, targetRef, ct);
                 if (analysis.Endpoints != null && analysis.Endpoints.Count > 0)
                 {
                     endpoints.AddRange(analysis.Endpoints);
@@ -250,48 +250,8 @@ public class RepositoryService : IRepositoryService
                     {
                         edges.Add(edge);
                     }
-
-                    // If target file was an unchanged file in the repo, only add it to nodes if full context was requested
-                    if (includeFullContext && nodes.All(n => n.Id != edge.TargetId))
-                    {
-                        var targetDir = Path.GetDirectoryName(edge.TargetId)?.Replace('\\', '/');
-                        EnsureFolderHierarchy(nodes, targetDir);
-                        nodes.Add(new DependencyNode
-                        {
-                            Id = edge.TargetId,
-                            Label = Path.GetFileName(edge.TargetId),
-                            NodeType = GraphNodeType.File,
-                            FilePath = edge.TargetId,
-                            ParentId = !string.IsNullOrEmpty(targetDir) ? $"folder:{targetDir}" : null,
-                            ChangeStatus = FileChangeType.Unchanged
-                        });
-                    }
                 }
 
-                // Ensure all endpoint downstream target files and their folders exist in nodes (when includeFullContext is true)
-                if (includeFullContext)
-                {
-                    foreach (var ep in endpoints)
-                    {
-                        foreach (var step in ep.DownstreamCalls)
-                        {
-                            if (!string.IsNullOrEmpty(step.TargetFilePath) && nodes.All(n => n.Id != step.TargetFilePath))
-                            {
-                                var targetDir = Path.GetDirectoryName(step.TargetFilePath)?.Replace('\\', '/');
-                                EnsureFolderHierarchy(nodes, targetDir);
-                                nodes.Add(new DependencyNode
-                                {
-                                    Id = step.TargetFilePath,
-                                    Label = Path.GetFileName(step.TargetFilePath),
-                                    NodeType = GraphNodeType.File,
-                                    FilePath = step.TargetFilePath,
-                                    ParentId = !string.IsNullOrEmpty(targetDir) ? $"folder:{targetDir}" : null,
-                                    ChangeStatus = FileChangeType.Unchanged
-                                });
-                            }
-                        }
-                    }
-                }
             }
             catch
             {
@@ -323,14 +283,15 @@ public class RepositoryService : IRepositoryService
                 continue;
             }
 
-            // 2. If Source file is Modified:
+            // 2. If Source file is Modified (target may be Modified or Unmodified):
+            //    the edge is a branch change only if the referencing line itself was added in this branch.
             if (sourceFile != null && sourceFile.Status == FileChangeType.Modified)
             {
                 var lineNum = edge.Evidence?.LineNumber ?? 0;
                 if (lineNum > 0 && sourceFile.ChangedLineNumbers != null && sourceFile.ChangedLineNumbers.Count > 0)
                 {
-                    // The relationship statement was touched in this branch:
-                    edge.IsBranchChange = sourceFile.ChangedLineNumbers.Any(l => Math.Abs(l - lineNum) <= 2);
+                    // ChangedLineNumbers holds new-file numbers of added ('+') lines only.
+                    edge.IsBranchChange = sourceFile.ChangedLineNumbers.Contains(lineNum);
                 }
                 else
                 {
@@ -342,6 +303,37 @@ public class RepositoryService : IRepositoryService
             {
                 edge.IsBranchChange = false;
             }
+        }
+
+        // Collapse parallel lines: a file that imports another AND uses it (JSX / hook / call) produced two edges
+        // for the same pair (IMPORTS + CALLS/DEPENDS_ON). Keep only the usage edge; if the import was the
+        // line added in this branch, the "branch change" flag is carried over to the surviving edge.
+        // The same applies to TESTS + IMPORTS/CALLS for a test file and the file it tests. One line per file pair:
+        // TESTS > CALLS > DEPENDS_ON > IMPORTS. Pairs containing other relations (IMPLEMENTS, INHERITS, ...) are untouched.
+        static int Rank(RelationshipType t) => t switch
+        {
+            RelationshipType.TESTS => 0,
+            RelationshipType.CALLS => 1,
+            RelationshipType.DEPENDS_ON => 2,
+            _ => 3
+        };
+        var collapsible = new HashSet<RelationshipType>
+        {
+            RelationshipType.TESTS, RelationshipType.CALLS, RelationshipType.DEPENDS_ON, RelationshipType.IMPORTS
+        };
+        var edgesToDrop = new HashSet<DependencyEdge>();
+        foreach (var pair in edges.GroupBy(e => (Source: e.SourceId.ToLowerInvariant(), Target: e.TargetId.ToLowerInvariant())))
+        {
+            var group = pair.ToList();
+            if (group.Count < 2 || group.Any(e => !collapsible.Contains(e.RelationshipType))) continue;
+
+            var survivor = group.OrderBy(e => Rank(e.RelationshipType)).First();
+            if (group.Any(e => e.IsBranchChange)) survivor.IsBranchChange = true;
+            foreach (var e in group.Where(e => !ReferenceEquals(e, survivor))) edgesToDrop.Add(e);
+        }
+        if (edgesToDrop.Count > 0)
+        {
+            edges.RemoveAll(e => edgesToDrop.Contains(e));
         }
 
         // Calculate node in/out degree
@@ -380,7 +372,6 @@ public class RepositoryService : IRepositoryService
             MergeBaseSha = mergeBase,
             IsMergedBranch = isMergedBranch,
             ForkPointRef = forkPointRef,
-            HasFullContext = includeFullContext,
             AheadCount = ahead,
             BehindCount = behind,
             TotalLinesAdded = totalAdded,

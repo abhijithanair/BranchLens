@@ -147,7 +147,6 @@ export interface BranchComparison {
   mergeBaseSha?: string;
   isMergedBranch?: boolean;
   forkPointRef?: string;
-  hasFullContext?: boolean;
   aheadCount: number;
   behindCount: number;
   totalLinesAdded: number;
